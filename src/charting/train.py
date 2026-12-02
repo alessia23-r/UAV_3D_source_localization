@@ -1,0 +1,198 @@
+"""
+One charting run: configs/charting.json (+ changes) -> training -> chart -> calibration on the known sources -> errors.
+
+    python -m src.charting.train --scenario urbancircle_d1 --name base_s0 [--config configs/base.json]
+                                 [--set model.head=tf --set train.steps=16000 ...]
+
+Output in results/charting/<scenario>/<name>/:
+    config.json    the full config of the run (after the overrides)
+    metrics.json   median / p90 / MAE of the 3D error, 2D and vertical median, number of sources, parameters,
+                   training time, share of active triplets at the end
+    errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n)
+    chart.npz      Z (S, odim) of every source
+    model.pt       weights
+    log.txt        what is printed
+The evaluated sources are the `eval_set` sources (val for the screening, test for the final comparison)
+with at least one usable waypoint.
+"""
+import argparse
+import copy
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from src.charting import data as DATA
+from src.charting.calibrate import calibrate
+from src.charting.losses import triplet, multi_view
+from src.charting.models import ChartNet, n_params
+from src.charting.triplets import TrueTriplets
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ROOT / "configs" / "charting.json"
+DEFAULT = {k: v for k, v in json.loads(CONFIG.read_text()).items() if not k.startswith("_")}
+
+
+def merge(base, over):
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def set_path(cfg, path, value):
+    """--set a.b=value: value parsed as JSON when possible (numbers, lists, true/false), else a string."""
+    try:
+        value = json.loads(value)
+    except json.JSONDecodeError:
+        pass
+    d = cfg
+    keys = path.split(".")
+    for k in keys[:-1]:
+        d = d.setdefault(k, {})
+    d[keys[-1]] = value
+
+
+class Log:
+    def __init__(self, f):
+        self.f = open(f, "a") if f else None
+
+    def __call__(self, *a):
+        s = " ".join(str(x) for x in a)
+        print(s, flush=True)
+        if self.f:
+            self.f.write(s + "\n")
+            self.f.flush()
+
+
+def standardise(X, mask, train, max_rows=200_000, seed=0):
+    """Mean and std per component over the usable rows of the train sources (a random subset of rows)."""
+    s, w = np.nonzero(mask[train])
+    s = np.asarray(train)[s]
+    if len(s) > max_rows:
+        k = np.random.default_rng(seed).choice(len(s), max_rows, replace=False)
+        s, w = s[k], w[k]
+    order = np.argsort(s, kind="stable")
+    rows = np.asarray(X[s[order], w[order]], np.float32)
+    return rows.mean(0), rows.std(0) + 1e-6
+
+
+def to_device(X, mask, mu, sd, device, chunk=1024):
+    S, W, D = X.shape
+    Xg = torch.empty((S, W, D), dtype=torch.float16, device=device)
+    for i in range(0, S, chunk):
+        x = (np.asarray(X[i:i + chunk], np.float32) - mu) / sd
+        x[~mask[i:i + chunk]] = 0
+        Xg[i:i + chunk] = torch.from_numpy(x.astype(np.float16)).to(device)
+    return Xg
+
+
+def fit(cfg, X, mask, pos, split, log=print, device=None):
+    """Core of a run, without files: returns the chart Z, the network and training info."""
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    tc, lc, mc = cfg["train"], cfg["loss"], cfg["model"]
+    torch.manual_seed(tc["seed"])
+    S, W, D = X.shape
+    train = split["train"]
+    has_input = mask.any(1)
+    mu, sd = standardise(X, mask, train, seed=tc["seed"])
+    Xg = to_device(X, mask, mu, sd, device)
+    Mg = torch.from_numpy(mask).float().to(device)
+    trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
+    net = ChartNet(cfg["input"]["kind"], D, W, mc["row"], mc["head"], mc["size"], mc["odim"],
+                   link_head=lc["mv"] > 0).to(device)
+    opt = torch.optim.Adam(net.parameters(), lr=tc["lr"])
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tc["lr"], total_steps=tc["steps"], pct_start=tc["warmup"])
+    log(f"input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
+        f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
+    t0 = time.time()
+    active = float("nan")
+    for step in range(tc["steps"]):
+        net.train()
+        A, B, C = trip.sample(tc["batch"])
+        n = len(A)
+        idx = torch.cat([A, B, C])
+        mk = Mg[idx]
+        z, zs, rs = net(Xg[idx].float(), mk)
+        loss, act = triplet(z, n, lc["margin"], lc["kind"])
+        parts = {"tri": loss.item()}
+        if len(zs) > 1 and lc["aux"] > 0:
+            for k, zb in enumerate(zs):
+                lb, _ = triplet(zb, n, lc["margin"], lc["kind"])
+                loss = loss + lc["aux"] * lb
+                parts[f"aux{k}"] = lb.item()
+        if lc["mv"] > 0:
+            lm = multi_view(net, z, rs, mk, n)
+            loss = loss + lc["mv"] * lm
+            parts["mv"] = lm.item()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        sched.step()
+        active = act.item()
+        if step % 1000 == 0 or step == tc["steps"] - 1:
+            log(f"  step {step:6d}  loss {loss.item():.4f}  " + "  ".join(f"{k} {v:.4f}" for k, v in parts.items())
+                + f"  active {active:.3f}  [{time.time() - t0:.0f} s]")
+    net.eval()
+    with torch.no_grad():
+        Z = torch.cat([net(Xg[i:i + 2048].float(), Mg[i:i + 2048])[0] for i in range(0, S, 2048)]).cpu().numpy()
+    return Z, net, dict(train_s=time.time() - t0, active_end=active, params=n_params(net))
+
+
+def evaluate(Z, pos, split, mask, cfg, device=None):
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    has_input = mask.any(1)
+    ev = split[cfg["eval_set"]]
+    ev = ev[has_input[ev]]
+    P, _ = calibrate(Z, pos, split["train"], has_input, ev, cfg["calib"]["frac"], cfg["calib"]["draws"], device)
+    diff = P - pos[ev][None]
+    e3, e2, ez = np.linalg.norm(diff, axis=2), np.linalg.norm(diff[..., :2], axis=2), np.abs(diff[..., 2])
+    m = lambda e, f: float(np.mean([f(x) for x in e]))                       # noqa: E731, mean over draws
+    met = dict(n=int(len(ev)), median=m(e3, np.median), p90=m(e3, lambda x: np.percentile(x, 90)),
+               mae=m(e3, np.mean), median_2d=m(e2, np.median), median_vert=m(ez, np.median),
+               draws_median=[float(np.median(x)) for x in e3])
+    return met, dict(ids=ev, e3d=e3, e2d=e2, ez=ez)
+
+
+def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
+    out = Path(out_root) / scenario / name
+    out.mkdir(parents=True, exist_ok=True)
+    log = Log(out / "log.txt")
+    (out / "config.json").write_text(json.dumps(dict(cfg, scenario=scenario, name=name), indent=2))
+    rec = DATA.load_received(scenario)
+    if not rec["random_tx"]:
+        log("WARNING: received file made with the transmission at time zero (random_tx off)")
+    X = DATA.input_matrix(rec, scenario, cfg["input"])
+    Z, net, info = fit(cfg, X, rec["mask"], rec["pos"], rec["split"], log)
+    met, err = evaluate(Z, rec["pos"], rec["split"], rec["mask"], cfg)
+    met.update(info, scenario=scenario, name=name, eval_set=cfg["eval_set"])
+    log(f"{scenario} {name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  p90 {met['p90']:.2f}  "
+        f"MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  vertical {met['median_vert']:.2f} m  "
+        f"| draws {', '.join(f'{x:.2f}' for x in met['draws_median'])}  | {info['train_s']:.0f} s")
+    np.savez(out / "errors.npz", **err)
+    np.savez(out / "chart.npz", Z=Z)
+    torch.save(net.state_dict(), out / "model.pt")
+    (out / "metrics.json").write_text(json.dumps(met, indent=2))
+    return met
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scenario", required=True)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--config", default=None, help="JSON with the keys to change from configs/charting.json")
+    ap.add_argument("--set", action="append", default=[], help="key.sub=value, repeatable")
+    a = ap.parse_args()
+    cfg = copy.deepcopy(DEFAULT)
+    if a.config:
+        cfg = merge(cfg, json.loads(Path(a.config).read_text()))
+    for s in a.set:
+        k, v = s.split("=", 1)
+        set_path(cfg, k, v)
+    run(a.scenario, a.name, cfg)
+
+
+if __name__ == "__main__":
+    main()

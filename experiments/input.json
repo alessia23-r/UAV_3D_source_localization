@@ -1,0 +1,9 @@
+{
+  "_what": "Input: whole CSI after the receiver alignment, covariance + ADP features",
+  "scenarios": ["urbancircle_d1"],
+  "seeds": [0],
+  "runs": {
+    "csi_cnn": {"input": {"kind": "csi"}},
+    "feat_cnn": {"input": {"kind": "feat"}}
+  }
+}

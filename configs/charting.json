@@ -1,0 +1,10 @@
+{
+  "_what": "Default config of every charting run; the experiment files and --set change only some keys",
+  "input": {"kind": "csi", "align": "lhat", "phase": "ref", "power": "source"},
+  "model": {"row": "cnn", "head": "mlp", "size": "M", "odim": 32},
+  "triplets": {"k": 20, "rings": [5, 10, 20, 40, 80], "p_next": 0.5, "local_frac": 0.5},
+  "loss": {"kind": "hinge", "margin": 1.0, "aux": 0.25, "mv": 0.0},
+  "train": {"steps": 8000, "batch": 256, "lr": 0.001, "warmup": 0.05, "seed": 0},
+  "calib": {"frac": 0.05, "draws": 3},
+  "eval_set": "val"
+}

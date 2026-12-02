@@ -1,0 +1,9 @@
+{
+  "_what": "Loss: triplet only, triplet + consistency between the waypoints of the same source (mv)",
+  "scenarios": ["urbancircle_d1"],
+  "seeds": [0],
+  "runs": {
+    "tri": {},
+    "tri_mv": {"loss": {"mv": 0.25}}
+  }
+}
