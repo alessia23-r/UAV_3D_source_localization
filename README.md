@@ -12,8 +12,8 @@ in `configs/scenarios.json`. Every scene has one set of sources shared by all it
   - `plain`: real terrain, 100 x 100 m window of the DLR site, no buildings. Raw: `dgm1_669_5328.tif` (DGM1, 1 m
     terrain model of the Bavarian survey, tile 669/5328, UTM32N) and `atkis_clipped.gpkg` (ATKIS roads and squares).
   - `rural`: the DLR building and its terrain. Raw: `dlr_site_v4.obj` (Fusion export delivered by DLR, cm).
-  - `urbandlr`: the DLR campus, 14 buildings on the real terrain, about 300 x 290 m. Raw: `DLR_Geom_3.stl` (DLR, mm;
-    the buildings have no windows, concrete only). Sources 0.2 per m2 (about 11 000).
+  - `urbandlr`: the DLR campus, 14 buildings on the real terrain, about 300 x 290 m. Raw: `DLR_Geom_3.stl` (DLR, mm);
+    concrete buildings, recessed window panes found as in `rural` (about 40, mostly on the south building).
   - `urbansynth`: synthetic city, 4 x 4 concrete blocks on flat ground (backup of the real urban scene). No raw data.
   The raw files go in `data/raw/` (not in git: the OBJ is 728 MB).
 - trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m),

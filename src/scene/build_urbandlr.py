@@ -13,10 +13,13 @@ Steps
    that the highest horizontal faces (the roofs) face up; flat normals in the XML.
 4. Frame: the minimum area rectangle of the terrain, long side along x, origin at its lower left corner, z = 0 at the
    lowest terrain point. A rotation about z and a shift: distances and angles do not change.
-5. Export: terrain_ground (ground_material), buildings_concrete (concrete), scene.xml, terrain grid at 1 m.
+5. Windows: as in the rural scene (src/scene/build_rural.py), the panes are recessed 1 to 6 cm into the walls: the
+   planes behind a wall are found, the rectangular patches on them (at least 0.5 x 0.5 m, 0.5 m above the foot of the
+   building) become glass, each pane rebuilt as 2 triangles with its recess. Mostly the south building (about 40 panes).
+6. Export: terrain_ground (ground_material), buildings_concrete (concrete), windows_glass (glass), scene.xml, terrain
+   grid at 1 m.
 Flight area: that rectangle. Sources: uniform in the free area (terrain outline pulled in by EDGE_MARGIN, minus the
 building footprints grown by BUILDING_MARGIN), seed SOURCE_SEED, heights uniform in [H_MIN, H_MAX] (seed SOURCE_SEED + 1).
-The model has no windows: the buildings are concrete only.
 
     python -m src.scene.build_urbandlr [--force]
 """
@@ -27,7 +30,7 @@ import numpy as np
 
 from src.common.config import SOURCE_SEED, H_MIN, H_MAX
 from src.scene.meshio import read_ply, write_ply, write_xml, done
-from src.scene.build_rural import _rectangle, height_grid
+from src.scene.build_rural import _rectangle, height_grid, window_planes, find_windows, rebuild_windows
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "DLR_Geom_3.stl"
@@ -98,12 +101,19 @@ def build(force=False):
         q = np.c_[P[:, :2] @ u - a0, P[:, :2] @ v - b0, P[:, 2] - z0]
         return q
     tv, bv = to_scene(G.vertices), to_scene(B.vertices)
+    bf = np.asarray(B.faces, np.int64)
+    w = find_windows(bv, bf, window_planes(bv, bf))
+    bv, bf, w = rebuild_windows(bv, bf, w)
     print(f"  frame: terrain rectangle {a1 - a0:.1f} x {b1 - b0:.1f} m, turned by {-np.degrees(np.arctan2(u[1], u[0])):.2f} deg, "
           f"z0 {z0:.2f} m | buildings up to {bv[:, 2].max():.1f} m")
     write_ply(OUT / "meshes" / "terrain_ground.ply", tv, G.faces)
-    write_ply(OUT / "meshes" / "buildings_concrete.ply", bv, B.faces)
-    write_xml(OUT, [("buildings_concrete", "buildings_material", True), ("terrain_ground", "ground_material")],
-              materials=["buildings_material", "ground_material"])
+    for sid, ff in (("buildings_concrete", bf[~w]), ("windows_glass", bf[w])):
+        used, inv = np.unique(ff, return_inverse=True)
+        write_ply(OUT / "meshes" / f"{sid}.ply", bv[used], inv.reshape(-1, 3))
+    print(f"  windows: {w.sum() // 2} panes, {w.sum()} glass triangles")
+    write_xml(OUT, [("buildings_concrete", "buildings_material", True), ("windows_glass", "glass_material", True),
+                    ("terrain_ground", "ground_material")],
+              materials=["buildings_material", "glass_material", "ground_material"])
     Vt, _ = read_ply(OUT / "meshes" / "terrain_ground.ply")
     np.savez(OUT / "terrain_grid.npz", **height_grid(Vt))
     print(f"urbandlr -> {OUT}")
@@ -120,7 +130,8 @@ def footprint():
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
     Vb, Fb = read_ply(OUT / "meshes" / "buildings_concrete.ply")
-    tri = Vb[Fb][:, :, :2]
+    Vw, Fw = read_ply(OUT / "meshes" / "windows_glass.ply")
+    tri = np.vstack([Vb[Fb], Vw[Fw]])[:, :, :2]
     cr = np.abs((tri[:, 1, 0] - tri[:, 0, 0]) * (tri[:, 2, 1] - tri[:, 0, 1])
                 - (tri[:, 1, 1] - tri[:, 0, 1]) * (tri[:, 2, 0] - tri[:, 0, 0]))
     return unary_union([Polygon(t) for t in tri[cr > 1e-6]]).buffer(0)

@@ -3,7 +3,7 @@
   "scenes": {
     "plain":      {"builder": "build_plain",      "solver": "terrain",   "density": 1.0, "what": "real terrain, 100 x 100 m window of the DLR site (DGM1 + ATKIS), no buildings"},
     "rural":      {"builder": "build_rural",      "solver": "buildings", "density": 1.0, "what": "the DLR building and its terrain (Fusion OBJ)"},
-    "urbandlr":   {"builder": "build_urbandlr",   "solver": "buildings", "density": 0.2, "what": "the DLR campus, 14 buildings on the real terrain (DLR_Geom_3.stl)"},
+    "urbandlr":   {"builder": "build_urbandlr",   "solver": "buildings", "density": 1.0, "what": "the DLR campus, 14 buildings on the real terrain (DLR_Geom_3.stl)"},
     "urbansynth": {"builder": "build_urbansynth", "solver": "buildings", "density": 1.0, "what": "synthetic city, 4 x 4 concrete blocks on flat ground (backup)"}
   },
   "solvers": {
