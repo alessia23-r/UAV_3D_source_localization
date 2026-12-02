@@ -1,7 +1,7 @@
 {
   "_what": "feat pipeline, loss: triplet only, triplet + consistency between the waypoints of the same source (mv)",
   "pipeline": "feat",
-  "scenarios": ["urbancircle_d1"],
+  "scenarios": ["urbansynth_circle"],
   "seeds": [0],
   "runs": {"tri": {}, "tri_mv": {"loss": {"mv": 0.25}}}
 }

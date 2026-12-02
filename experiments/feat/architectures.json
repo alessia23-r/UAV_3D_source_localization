@@ -2,7 +2,7 @@
   "_what": "feat pipeline (two branches, covariance and ADP), the 7 architectures x size S, M, L: embedding 32, true triplets",
   "pipeline": "feat",
   "scenarios": [
-    "urbancircle_d1"
+    "urbansynth_circle"
   ],
   "seeds": [
     0

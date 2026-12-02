@@ -2,8 +2,27 @@
 
 Localization of an RF source from a drone, MUSIC and channel charting on the same data.
 
+Everything is rebuilt from the raw data with `./run_all.sh <scenario> [...] [-- <experiment files>]`; every step is
+skipped when its output is already there.
+
+## Scenarios
+A scenario is a scene plus a drone trajectory, `<scene>_<trajectory>` (e.g. `plain_circle`, `rural_lawnhalf`), listed
+in `configs/scenarios.json`. Every scene has one set of sources shared by all its trajectories.
+- scenes (`src/scene/build_<scene>.py` -> `scenes/<scene>/`: meshes, `scene.xml`, terrain grid):
+  - `plain`: real terrain, 100 x 100 m window of the DLR site, no buildings. Raw: `dgm1_669_5328.tif` (DGM1, 1 m
+    terrain model of the Bavarian survey, tile 669/5328, UTM32N) and `atkis_clipped.gpkg` (ATKIS roads and squares).
+  - `rural`: the DLR building and its terrain. Raw: `dlr_site_v4.obj` (Fusion export delivered by DLR, cm).
+  - `urbansynth`: synthetic city, 4 x 4 concrete blocks on flat ground (backup of the real urban scene). No raw data.
+  The raw files go in `data/raw/` (not in git: the OBJ is 728 MB).
+- trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m),
+  `circle5` (every 5 m), `lawn` (serpentine over the whole area, lines every 20 m, waypoints every 10 m), `lawnhalf`
+  (half of the area), `lawn100` (at 100 m).
+- `src/scene/layout.py`: sources of the scene and waypoints -> `scenes/<scene>/layouts/<trajectory>.npz`.
+The current `plain`, `rural` and `urbansynth` scenes and the circle layouts are identical to those of the first
+version of the thesis (tests/test_scene.py against tests/reference/).
+
 ## Pipeline (the same for both methods)
-1. `src/dataset`: scenes and ray tracing -> `data/datasets/<scenario>.npz`
+1. `src/scene` (above) and `src/dataset`: ray tracing -> `data/datasets/<scenario>.npz`
 2. `src/receiver`: receiver of the drone (preamble search, LS taps, detection, SNR, usable, covariance)
    -> `data/received/<scenario>_N1_P20.npz`. With N = 1 the source transmits at time zero and the whole signal
    is in the capture window (assumption); charting removes the absolute delay by aligning on the detected preamble.
@@ -19,18 +38,17 @@ Localization of an RF source from a drone, MUSIC and channel charting on the sam
    - `csi/`: whole CSI. `input.py` taps aligned on the detected preamble, phase and level fixed;
      `models.py` row encoders mlp, linear, cnn (1D along the delay), array (3D over the 4 x 4 antennas and delay)
    - `feat/`: covariance + ADP. `features.py`, `input.py`; `models.py` two branches with fusion
-   - one run: `python -m src.charting.common.train --pipeline csi --scenario urbancircle_d1 --name base_s0 [--set model.head=tf]`
+   - one run: `python -m src.charting.common.train --pipeline csi --scenario urbansynth_circle --name base_s0 [--set model.head=tf]`
    - an experiment: `python -m src.charting.common.queue experiments/csi/architectures.json`
-   - table: `python -m src.charting.common.evaluate --scenarios urbancircle_d1 --runs csi/base_csi_s0 feat/base_feat_s0 [--groups]`
+   - table: `python -m src.charting.common.evaluate --scenarios urbansynth_circle --runs csi/base_csi_s0 feat/base_feat_s0 [--groups]`
    - configs: `configs/csi.json`, `configs/feat.json`; experiments: `experiments/input.json`,
      `experiments/<csi|feat>/architectures.json`, `experiments/<csi|feat>/losses.json`; results in
      `results/charting/<scenario>/<pipeline>/<run>/`
 6. `src/metrics`: errors and paired bootstrap, the same for both
 
-Scenarios: `scenario1_circle` (plain), `scenario2_circle` (rural, one building), `urbancircle_d1` (city).
-`data/` and `results/` are not in git.
+`data/`, `scenes/` and `results/` are not in git.
 
-Tests: `python -m pytest -q tests` (csi input invariant to the start time and phase of the transmission,
+Tests: `python -m pytest -q tests` (layouts of the circle datasets rebuilt exactly, csi input invariant to the start time and phase of the transmission,
 triplets, model shapes of both pipelines, a short training run of both). Notebooks: `notebooks/01_received.ipynb`, `notebooks/02_results.ipynb`.
 
 ## Setup

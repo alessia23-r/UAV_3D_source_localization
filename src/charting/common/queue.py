@@ -7,7 +7,7 @@ freed), skipping the runs that already have metrics.json: after a stop the queue
 Experiment file:
     {
       "pipeline": "csi",                                csi | feat (a run may set its own "pipeline")
-      "scenarios": ["urbancircle_d1"],
+      "scenarios": ["urbansynth_circle"],
       "seeds": [0],
       "base": {"model": {"size": "M"}},                 changes from configs/<pipeline>.json, for every run
       "runs": {"cnn_mlp": {"model": {"row": "cnn"}}},    named runs, and/or

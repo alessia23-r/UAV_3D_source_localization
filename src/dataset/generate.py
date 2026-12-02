@@ -5,8 +5,9 @@ with its metadata. Rows are written in shards of CHECKPOINT pairs, so an
 interrupted run restarts where it stopped, then merged into one file.
 
 Run from the repo root, inside tmux:
-    python -m src.dataset.generate scenario1
-    python -m src.dataset.generate scenario1 --n-sources 20 --name scenario1_test
+    python -m src.dataset.generate plain_circle
+    python -m src.dataset.generate plain_circle --n-sources 20 --name plain_circle_test
+The layout (and the scene, if missing) is built first (src/scene/layout.py).
 Output: data/datasets/<name>.npz
 """
 import argparse
@@ -18,7 +19,7 @@ import numpy as np
 import sionna.rt as rt
 
 from src.common.config import TX_ORIENTATION, RX_ORIENTATION, MAX_PATHS
-from src.dataset.scenarios import SCENARIOS, scene_dir, build_scene
+from src.dataset.scenarios import SCENARIOS, scene_dir, layout_path, build_scene
 from src.dataset.terrain import Terrain
 from src.dataset.channel import zc_preamble, link_iq
 
@@ -31,7 +32,7 @@ KEYS = ("iq", "source_idx", "waypoint_idx", "source_pos", "drone_pos", "num_path
 
 def positions(name, n_sources=None):
     """Absolute source and drone positions (scene frame) and source heights above ground."""
-    lay = np.load(scene_dir(name) / "layout.npz")
+    lay = np.load(layout_path(name))
     src, wp = np.asarray(lay["sources"], float), np.asarray(lay["waypoints"], float)
     if n_sources is not None:
         src = src[:n_sources]

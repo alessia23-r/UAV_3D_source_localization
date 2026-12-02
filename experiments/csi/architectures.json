@@ -2,7 +2,7 @@
   "_what": "csi pipeline (whole CSI), the 7 architectures x size S, M, L: embedding 32, true triplets",
   "pipeline": "csi",
   "scenarios": [
-    "urbancircle_d1"
+    "urbansynth_circle"
   ],
   "seeds": [
     0

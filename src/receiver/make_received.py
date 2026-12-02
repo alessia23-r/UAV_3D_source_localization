@@ -9,7 +9,7 @@ Charting features: with N = 1 the LS taps are stored (features computed when loa
 with N > 1 the feature cov+adp_align is stored, with the second order terms of the taps
 summed over the N acquisitions (src/charting/feat/features.py).
 
-Run from the repo root: python -m src.receiver.make_received scenario1 --n-acq 1 [--nf 10]
+Run from the repo root: python -m src.receiver.make_received plain_circle --n-acq 1 [--nf 10]
 Output: data/received/<scenario>_N<n>_P<p>.npz, with _F<nf> added when the noise figure is not the
 default one (so the files at F = 6 dB keep their name).
 """

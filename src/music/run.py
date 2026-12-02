@@ -5,7 +5,7 @@ lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same rec
 rule and same split (src/common/split.py) as channel charting.
 
 Run from the repo root:
-    python -m src.music.run urbancircle_d1 [--workers 16] [--nf 6] [--set test|val] [--n 50]
+    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50]
 Output: results/music/<scenario>[_F<nf>]_<set>.npz with
     ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
 """

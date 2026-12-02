@@ -1,0 +1,42 @@
+"""Scenes, sources and trajectories: the layouts of the circle datasets (built with the first version of the code,
+tests/reference/) are rebuilt exactly. plain and rural need their raw data and scene (skipped otherwise)."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.scene import trajectory as T
+from src.scene.layout import ROOT, make, split
+
+REF = {"plain_circle": "scenario1_circle", "rural_circle": "scenario2_circle", "urbansynth_circle": "urbancircle_d1"}
+NEEDS = {"plain_circle": ROOT / "data" / "raw" / "dgm1_669_5328.tif",
+         "rural_circle": ROOT / "scenes" / "rural" / "meshes" / "terrain_ground.ply"}
+
+
+def square(L=100.0):
+    return dict(o=np.zeros(2), u=np.array([1.0, 0.0]), v=np.array([0.0, 1.0]), Lu=L, Lv=L)
+
+
+def test_lawn_and_circle():
+    w = T.lawn(square(), alt=20.0)
+    assert w.shape == (66, 3) and np.allclose(w[0], [0, 0, 20]) and np.allclose(w[10], [100, 0, 20])
+    assert np.allclose(w[11], [100, 20, 20])                           # serpentine: the second line comes back
+    assert len(T.lawn(square(), part=0.5)) == 36 and T.lawn(square(), alt=100.0)[0, 2] == 100
+    c = T.circle(square())
+    assert len(c) == 21 and np.allclose(np.linalg.norm(c[:, :2] - 50, axis=1), 100 / 3)
+
+
+@pytest.mark.parametrize("name", list(REF))
+def test_layout_as_reference(name):
+    if name in NEEDS and not NEEDS[name].exists():
+        pytest.skip(f"{NEEDS[name]} missing")
+    a = np.load(make(name))
+    b = np.load(Path(__file__).parent / "reference" / f"layout_{REF[name]}.npz", allow_pickle=True)
+    for k in ("sources", "heights", "waypoints"):
+        assert a[k].shape == b[k].shape and np.allclose(a[k], b[k], atol=1e-9, rtol=0), k
+
+
+def test_names():
+    assert split("rural_lawnhalf") == ("rural", "lawnhalf")
+    with pytest.raises(ValueError):
+        split("rural_nothing")

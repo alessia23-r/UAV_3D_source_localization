@@ -1,0 +1,20 @@
+{
+  "_what": "scenario = scene + trajectory, named <scene>_<trajectory> (e.g. plain_circle). Every scene has one set of sources (density per m2 of free ground), shared by all its trajectories, so trajectories are compared on the same sources.",
+  "scenes": {
+    "plain":      {"builder": "build_plain",      "solver": "terrain",   "density": 1.0, "what": "real terrain, 100 x 100 m window of the DLR site (DGM1 + ATKIS), no buildings"},
+    "rural":      {"builder": "build_rural",      "solver": "buildings", "density": 1.0, "what": "the DLR building and its terrain (Fusion OBJ)"},
+    "urbansynth": {"builder": "build_urbansynth", "solver": "buildings", "density": 1.0, "what": "synthetic city, 4 x 4 concrete blocks on flat ground (backup)"}
+  },
+  "solvers": {
+    "terrain":   {"max_depth": 5, "los": true, "specular_reflection": true, "diffuse_reflection": true, "refraction": true},
+    "buildings": {"max_depth": 5, "los": true, "specular_reflection": true, "diffuse_reflection": false, "refraction": true,
+                  "diffraction": true, "edge_diffraction": false, "diffraction_lit_region": false}
+  },
+  "trajectories": {
+    "circle":    {"kind": "circle", "alt": 20.0, "wp": 10.0, "radius": 0.3333333333333333},
+    "lawn":      {"kind": "lawn", "alt": 20.0, "line": 20.0, "wp": 10.0},
+    "lawnhalf":  {"kind": "lawn", "alt": 20.0, "line": 20.0, "wp": 10.0, "part": 0.5},
+    "lawn100":   {"kind": "lawn", "alt": 100.0, "line": 20.0, "wp": 10.0},
+    "circle5":   {"kind": "circle", "alt": 20.0, "wp": 5.0, "radius": 0.3333333333333333}
+  }
+}
