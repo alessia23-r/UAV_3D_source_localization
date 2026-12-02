@@ -19,6 +19,7 @@ scikit-learn==1.9.1
 # analysis and plots
 pandas==3.0.5
 matplotlib==3.11.1
+plotly==7.2.0
 # tests and notebooks
 pytest
 ipykernel==7.3.0

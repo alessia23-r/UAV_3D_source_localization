@@ -28,7 +28,7 @@ tests/reference/).
 
 ## Pipeline (the same for both methods)
 1. `src/scene` (above) and `src/dataset`: ray tracing -> `data/datasets/<scenario>.npz`
-Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/00_threshold.ipynb`, Algorithm 1 on one link of
+Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/01_threshold.ipynb`, Algorithm 1 on one link of
 `plain_circle`), the same for every scenario.
 2. `src/receiver`: receiver of the drone (preamble search, LS taps, detection, SNR, usable, covariance)
    -> `data/received/<scenario>_N1_P20.npz`. With N = 1 the source transmits at time zero and the whole signal
@@ -56,8 +56,9 @@ Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/00_thre
 `data/`, `scenes/` and `results/` are not in git.
 
 Tests: `python -m pytest -q tests` (layouts of the circle datasets rebuilt exactly, csi input invariant to the start time and phase of the transmission,
-triplets, model shapes of both pipelines, a short training run of both). Notebooks: `00_threshold` (audibility threshold of the receiver, Algorithm 1), `01_received` (usable links, SNR),
-`02_results` (runs against MUSIC4), `03_chart_maps` (charts and error maps), `04_scenario_compare`.
+triplets, model shapes of both pipelines, a short training run of both). Notebooks: `00_scenes` (scenes and layouts, top views and 3D), `01_threshold` (audibility threshold of the receiver,
+Algorithm 1), `02_received` (usable links, lag, SNR), `03_chart_maps` (charts and error maps), `04_scenario_compare`
+(all runs, MUSIC4 against charting in every scenario).
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt

@@ -43,7 +43,7 @@ def layout_path(name):
 
 
 def eta_db(name):
-    """Audibility threshold [dB]: ETA_DB of the receiver (src/common/config.py, notebooks/00_threshold.ipynb)."""
+    """Audibility threshold [dB]: ETA_DB of the receiver (src/common/config.py, notebooks/01_threshold.ipynb)."""
     v = SCENARIOS[name]["eta_db"]
     return float(ETA_DB if v is None else v)
 
