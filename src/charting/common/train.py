@@ -18,7 +18,8 @@ Output in results/charting/<scenario>/<pipeline>/<name>/:
     model.pt       weights
     log.txt        what is printed
 The evaluated sources are the `eval_set` sources (val for the screening, test for the final comparison)
-with at least one usable waypoint.
+with at least one usable waypoint. With eval_set test the final model is trained on train + val (80% of the
+sources) and its known sources are drawn from them; the screening (val) trains on train only (70%).
 """
 import argparse
 import copy
@@ -184,8 +185,11 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     rec = load_received(scenario)
     inp, _ = pipeline_modules(p)
     X = inp.build(rec, scenario, cfg["input"])
-    Z, net, info = fit(cfg, X, rec["mask"], rec["pos"], rec["split"], log)
-    met, err = evaluate(Z, rec["pos"], rec["split"], rec["mask"], cfg)
+    split = rec["split"]
+    if cfg["eval_set"] == "test":                             # final model: train + val (80%)
+        split = dict(split, train=split["trainval"])
+    Z, net, info = fit(cfg, X, rec["mask"], rec["pos"], split, log)
+    met, err = evaluate(Z, rec["pos"], split, rec["mask"], cfg)
     met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"])
     log(f"{scenario} {p}/{name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  "
         f"p90 {met['p90']:.2f}  p95 {met['p95']:.2f}  RMSE {met['rmse']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  "
