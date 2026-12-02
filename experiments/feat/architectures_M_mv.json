@@ -1,0 +1,66 @@
+{
+  "_what": "feat pipeline (two branches, covariance and ADP), the 7 architectures in size M (first screening), loss tri_mv (mv 0.25): embedding 32, true triplets",
+  "pipeline": "feat",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "runs": {
+    "mv_mlp_mlp": {
+      "model": {
+        "row": "mlp",
+        "head": "mlp"
+      }
+    },
+    "mv_cnn_cnn": {
+      "model": {
+        "row": "cnn",
+        "head": "cnn"
+      }
+    },
+    "mv_linear_tf": {
+      "model": {
+        "row": "linear",
+        "head": "tf"
+      }
+    },
+    "mv_cnn_mlp": {
+      "model": {
+        "row": "cnn",
+        "head": "mlp"
+      }
+    },
+    "mv_cnn_tf": {
+      "model": {
+        "row": "cnn",
+        "head": "tf"
+      }
+    },
+    "mv_cnn_gru": {
+      "model": {
+        "row": "cnn",
+        "head": "gru"
+      }
+    },
+    "mv_array_mlp": {
+      "model": {
+        "row": "array",
+        "head": "mlp"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  },
+  "base": {
+    "loss": {
+      "mv": 0.25
+    }
+  }
+}
