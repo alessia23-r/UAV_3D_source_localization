@@ -54,7 +54,10 @@ def noise_floor_w(nf_db=NOISE_FIGURE_DB):
 # ray tracing
 MAX_DEPTH = 5
 MAX_PATHS = 5                        # per path metadata saved for the strongest paths only
-# audibility threshold eta: one per scenario, in src/dataset/scenarios.py (notebooks/01_threshold.ipynb)
+# audibility threshold eta: a property of the receiver (array, preamble, noise), computed once with Algorithm 1 on
+# scenario1_circle (terrain only, the cleanest channel; notebooks/00_threshold.ipynb) and used for every scenario,
+# so that it does not depend on the environment nor on the trajectory
+ETA_DB = -12.0
 
 # split of the sources (system model, section 9): 20% test, then 10% of all sources for validation
 SPLIT_SEED, TEST_FRAC = 0, 0.20

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from src.common.config import (CARRIER_FREQ, MAX_DEPTH, ARRAY_ROWS, ARRAY_COLS, ARRAY_SPACING,
-                               ARRAY_PATTERN, ARRAY_POLARIZATION, TX_PATTERN, TX_POLARIZATION)
+                               ARRAY_PATTERN, ARRAY_POLARIZATION, TX_PATTERN, TX_POLARIZATION, ETA_DB)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,10 +44,10 @@ SCENARIOS = {
 }
 
 # circle trajectories (02/12): the scenes of scenario1 and scenario2, and the urban city scene
-SCENARIOS["scenario1_circle"] = dict(SCENARIOS["scenario1"])
-SCENARIOS["scenario2_circle"] = dict(SCENARIOS["scenario2"])
+SCENARIOS["scenario1_circle"] = dict(SCENARIOS["scenario1"], eta_db=None)
+SCENARIOS["scenario2_circle"] = dict(SCENARIOS["scenario2"], eta_db=None)
 SCENARIOS["urbancircle_d1"] = dict(scene="urban_b20_s10_h6-16_circle_d1", solver=None, roughness=None,
-                                   max_dist=None, eta_db=-12.0)   # solver of the urban ray tracing: to add
+                                   max_dist=None, eta_db=None)    # solver of the urban ray tracing: to add
 
 
 def scene_dir(name):
@@ -55,11 +55,10 @@ def scene_dir(name):
 
 
 def eta_db(name):
-    """Audibility threshold of the scenario [dB], the knee of notebooks/01_threshold.ipynb. None: not computed yet."""
+    """Audibility threshold [dB]: ETA_DB of the receiver (src/common/config.py, notebooks/00_threshold.ipynb) unless
+    the scenario sets its own (only the old scenarios of the first version do)."""
     v = SCENARIOS[name]["eta_db"]
-    if v is None:
-        raise ValueError(f"{name}: audibility threshold not set yet (run notebooks/01_threshold.ipynb)")
-    return float(v)
+    return float(ETA_DB if v is None else v)
 
 
 def build_scene(name):
