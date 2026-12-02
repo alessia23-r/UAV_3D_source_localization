@@ -4,15 +4,19 @@ across the waypoints (src/charting/common/blocks.py); the two branch charts are 
 also returned, for the auxiliary loss terms (loss.aux). The network never sees the drone or source positions.
 
 Row encoders (model.row), the same weights on every row, rows of non usable waypoints zeroed after it:
-    mlp   Linear -> ReLU -> LayerNorm -> Linear -> ReLU, on each feature
-    cnn   covariance as a 2 x 16 x 16 image (real, imaginary; Hermitian rebuilt), 2D convolutions;
-          ADP as 16 beams x 124 taps, circular 1D convolutions along the delay
+    mlp     Linear -> ReLU -> LayerNorm -> Linear -> ReLU, on each feature
+    linear  one Linear on each feature (token projection of a pure Transformer: row linear + head tf)
+    cnn     covariance as a 2 x 16 x 16 image (real, imaginary; Hermitian rebuilt), 2D convolutions;
+            ADP as 16 beams x 124 taps, circular 1D convolutions along the delay
+    array   covariance as in cnn; ADP as the 4 x 4 grid of DFT beams (B = F4 x F4) x 124 taps, 3D convolutions
+Architectures of the experiments (the same 7 as the csi pipeline): mlp_mlp, cnn_cnn, linear_tf (Transformer),
+cnn_mlp, cnn_tf, cnn_gru, array_mlp; every one in size S, M, L.
 """
 import numpy as np
 import torch
 import torch.nn as nn
 
-from src.charting.common.blocks import SIZES, HEADS, LinkHead, Conv1dRows, mlp_rows, per_row
+from src.charting.common.blocks import SIZES, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
 
 N_ANT, N_COV = 16, 256
 IU16 = np.triu_indices(N_ANT, 1)
@@ -51,8 +55,12 @@ class Net(nn.Module):
         n_adp = D - N_COV
         if row == "cnn":
             self.rows_cov, self.rows_adp = CovRows(sz), Conv1dRows(N_ANT, n_adp // N_ANT, sz)
+        elif row == "array":
+            self.rows_cov, self.rows_adp = CovRows(sz), ArrayRows(1, n_adp // N_ANT, sz)
         elif row == "mlp":
             self.rows_cov, self.rows_adp = mlp_rows(N_COV, sz), mlp_rows(n_adp, sz)
+        elif row == "linear":
+            self.rows_cov, self.rows_adp = nn.Linear(N_COV, sz["ro"]), nn.Linear(n_adp, sz["ro"])
         else:
             raise ValueError(row)
         self.head_cov, self.head_adp = HEADS[head](W, sz, odim), HEADS[head](W, sz, odim)

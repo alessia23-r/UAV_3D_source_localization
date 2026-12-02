@@ -26,7 +26,7 @@ def test_csi_shapes(row, head):
     assert zl.shape == (int(mk.sum()), 32)
 
 
-@pytest.mark.parametrize("row,head", list(itertools.product(["mlp", "cnn"], ["mlp", "tf", "cnn", "gru"])))
+@pytest.mark.parametrize("row,head", list(itertools.product(["mlp", "linear", "cnn", "array"], ["mlp", "tf", "cnn", "gru"])))
 def test_feat_two_branches(row, head):
     net = FEAT.Net(D_FEAT, W, row, head, "S", 32, link_head=True)
     mk = mask(4)

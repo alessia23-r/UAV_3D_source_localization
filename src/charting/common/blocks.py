@@ -33,6 +33,23 @@ def mlp_rows(din, sz):
                          nn.Linear(sz["rh"], sz["ro"]), nn.ReLU())
 
 
+class ArrayRows(nn.Module):
+    """(n, ch * 16 * nt) -> ch channels x 4 x 4 grid (antennas or DFT beams) x nt taps -> 3D convolutions -> ro."""
+    def __init__(self, ch, nt, sz):
+        super().__init__()
+        self.ch, self.nt = ch, nt
+        nf = sz["nf"]
+        self.c = nn.Sequential(
+            nn.Conv3d(ch, nf, (3, 3, 5), padding=(1, 1, 2)), nn.ReLU(),
+            nn.Conv3d(nf, nf, (3, 3, 5), stride=(1, 1, 2), padding=(1, 1, 2)), nn.ReLU(),
+            nn.Conv3d(nf, nf, (3, 3, 5), stride=(2, 2, 2), padding=(1, 1, 2)), nn.ReLU())
+        n_out = self.c(torch.zeros(1, ch, 4, 4, nt)).numel()
+        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), nn.ReLU())
+
+    def forward(self, v):
+        return self.o(self.c(v.view(len(v), self.ch, 4, 4, self.nt)).flatten(1))
+
+
 class Conv1dRows(nn.Module):
     """(n, ch * nt) -> ch channels x nt taps -> 3 circular 1D convolutions along the delay -> ro."""
     def __init__(self, ch, nt, sz):

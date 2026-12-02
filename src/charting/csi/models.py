@@ -8,30 +8,15 @@ Row encoders (model.row), the same weights on every row, rows of non usable wayp
     linear  one Linear (the token projection of a pure Transformer: row linear + head tf)
     cnn     32 channels (16 antennas x Re/Im) x 124 taps, 3 circular 1D convolutions along the delay
     array   2 channels (Re/Im) x 4 x 4 antenna grid x 124 taps, 3D convolutions (array geometry + delay)
-Architectures of the experiments: mlp+mlp, cnn+cnn, linear+tf, cnn+mlp, cnn+tf, array+mlp, cnn+gru.
+Architectures of the experiments (the same 7 in the feat pipeline): mlp_mlp, cnn_cnn, linear_tf (Transformer),
+cnn_mlp, cnn_tf, cnn_gru, array_mlp; every one in size S, M, L.
 """
 import torch
 import torch.nn as nn
 
-from src.charting.common.blocks import SIZES, HEADS, LinkHead, Conv1dRows, mlp_rows, per_row
+from src.charting.common.blocks import SIZES, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
 
 N_ANT = 16
-
-
-class ArrayRows(nn.Module):
-    def __init__(self, nt, sz):
-        super().__init__()
-        self.nt = nt
-        nf = sz["nf"]
-        self.c = nn.Sequential(
-            nn.Conv3d(2, nf, (3, 3, 5), padding=(1, 1, 2)), nn.ReLU(),
-            nn.Conv3d(nf, nf, (3, 3, 5), stride=(1, 1, 2), padding=(1, 1, 2)), nn.ReLU(),
-            nn.Conv3d(nf, nf, (3, 3, 5), stride=(2, 2, 2), padding=(1, 1, 2)), nn.ReLU())
-        n_out = self.c(torch.zeros(1, 2, 4, 4, nt)).numel()
-        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), nn.ReLU())
-
-    def forward(self, v):
-        return self.o(self.c(v.view(len(v), 2, 4, 4, self.nt)).flatten(1))
 
 
 def row_encoder(kind, D, sz):
@@ -43,7 +28,7 @@ def row_encoder(kind, D, sz):
     if kind == "cnn":
         return Conv1dRows(2 * N_ANT, nt, sz)
     if kind == "array":
-        return ArrayRows(nt, sz)
+        return ArrayRows(2, nt, sz)
     raise ValueError(kind)
 
 
