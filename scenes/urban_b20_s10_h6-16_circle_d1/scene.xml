@@ -1,0 +1,21 @@
+<scene version="3.0.0">
+    <integrator type="path"/>
+    <bsdf type="itu-radio-material" id="buildings_material">
+        <string name="type" value="concrete"/>
+        <rgb name="color" value="0.75, 0.68, 0.6"/>
+    </bsdf>
+    <bsdf type="radio-material" id="ground_material">
+        <float name="relative_permittivity" value="10.7492"/>
+        <float name="conductivity" value="7.9972"/>
+        <rgb name="color" value="0.45, 0.5, 0.25"/>
+    </bsdf>
+    <shape type="ply" id="buildings_concrete">
+        <string name="filename" value="meshes/buildings_concrete.ply"/>
+        <boolean name="face_normals" value="true"/>
+        <ref id="buildings_material"/>
+    </shape>
+    <shape type="ply" id="terrain_ground">
+        <string name="filename" value="meshes/terrain_ground.ply"/>
+        <ref id="ground_material"/>
+    </shape>
+</scene>

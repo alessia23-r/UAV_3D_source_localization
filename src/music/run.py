@@ -1,0 +1,93 @@
+"""
+MUSIC4 baseline on the test sources of a scenario (system model, section 10): per usable waypoint the
+direction of arrival from the covariance R of the receiver, then the least squares point closest to the
+lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same received file, same usable
+rule and same split (src/common/split.py) as channel charting.
+
+Run from the repo root:
+    python -m src.music.run urbancircle_d1 [--workers 16] [--nf 6] [--set test|val] [--n 50]
+Output: results/music/<scenario>[_F<nf>]_<set>.npz with
+    ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
+"""
+import os
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[v] = "1"                                  # one thread per worker
+import argparse
+import time
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+
+from src.common.config import NOISE_FIGURE_DB
+from src.common.split import split_sources
+from src.music.music import estimate_aoa
+from src.music.triangulate import localize
+from src.receiver.make_received import out_path
+
+ROOT = Path(__file__).resolve().parents[2]
+G = {}
+
+
+def init(scenario, nf):
+    z = np.load(out_path(scenario, 1, nf_db=nf))
+    sidx, widx = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
+    S, W = sidx.max() + 1, widx.max() + 1
+    row = -np.ones((S, W), int)
+    row[sidx, widx] = np.arange(len(sidx))
+    pos = np.zeros((S, 3))
+    pos[sidx] = z["source_pos"]
+    q = np.zeros((W, 3))
+    q[widx] = z["drone_pos"]
+    G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W)
+
+
+def one(s):
+    rows = G["row"][s]
+    ok = (rows >= 0)
+    use = np.zeros(G["W"], bool)
+    use[ok] = G["usable"][rows[ok]]
+    sn = np.full(G["W"], -np.inf)
+    sn[use] = G["snr"][rows[use]]
+    phi, th = np.full(G["W"], np.nan), np.full(G["W"], np.nan)
+    for w in np.flatnonzero(use):
+        phi[w], th[w], _ = estimate_aoa(G["R"][rows[w]].astype(complex))
+    p, _ = localize(G["q"], phi, th, sn, G["eta"])
+    return s, phi, th, (np.full(3, np.nan) if p is None else np.asarray(p, float))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scenario")
+    ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--nf", type=float, default=NOISE_FIGURE_DB)
+    ap.add_argument("--set", default="test", choices=["test", "val"])
+    ap.add_argument("--n", type=int, default=None, help="only the first n sources (quick test)")
+    a = ap.parse_args()
+
+    init(a.scenario, a.nf)
+    ids = split_sources(len(G["pos"]))[a.set]
+    if a.n:
+        ids = ids[:a.n]
+    n, W = len(ids), G["W"]
+    est, phi, th = np.full((n, 3), np.nan), np.full((n, W), np.nan), np.full((n, W), np.nan)
+    loc = {s: i for i, s in enumerate(ids)}
+    t0 = time.time()
+    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf)) as pool:
+        for k, (s, ph, t, p) in enumerate(pool.imap_unordered(one, ids, chunksize=8), 1):
+            i = loc[s]
+            phi[i], th[i], est[i] = ph, t, p
+            if k % 500 == 0 or k == n:
+                e = np.linalg.norm(est - G["pos"][ids], axis=1)
+                print(f"  {k}/{n} sources, {(time.time() - t0) / 60:.1f} min, localized {np.isfinite(e).mean():.3f}, "
+                      f"median 3D so far {np.nanmedian(e):.2f} m", flush=True)
+    out = ROOT / "results" / "music"
+    out.mkdir(parents=True, exist_ok=True)
+    tag = "" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}"
+    f = out / f"{a.scenario}{tag}_{a.set}{'_n' + str(a.n) if a.n else ''}.npz"
+    np.savez(f, ids=ids, true=G["pos"][ids], est=est, phi=phi, theta=th, eta_db=G["eta"])
+    print(f"saved -> {f} ({(time.time() - t0) / 60:.1f} min)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

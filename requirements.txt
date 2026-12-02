@@ -1,0 +1,19 @@
+# simulation: scenes and ray tracing
+numpy==2.5.3
+scipy==1.18.1
+shapely==2.1.2
+trimesh==5.2.0
+drjit==1.5.0
+mitsuba==3.9.1
+sionna-rt==2.1.0
+# charting
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.0+cu130
+optuna==5.0.0
+scikit-learn==1.9.1
+# analysis and plots
+pandas==3.0.5
+matplotlib==3.11.1
+# tests and notebooks
+pytest
+ipykernel==7.3.0
