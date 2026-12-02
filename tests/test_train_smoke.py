@@ -27,3 +27,4 @@ def test_fit_and_evaluate(pipeline, D):
     assert Z.shape == (S, 32) and np.isfinite(Z).all()
     met, err = evaluate(Z, pos, split, mask, cfg, device="cpu")
     assert met["n"] == len(err["ids"]) and met["median"] < 40
+    assert met["rmse"] >= met["mae"] and 0 <= met["tw"] <= 1 and 0 <= met["ct"] <= 1 and met["ks"] >= 0

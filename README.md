@@ -14,7 +14,8 @@ Localization of an RF source from a drone, MUSIC and channel charting on the sam
      positions (local neighbours + distance bands 5, 10, 20, 40, 80 m); `blocks.py` sizes S, M, L and heads
      across the waypoints (mlp, tf, cnn, gru); `losses.py` triplet, consistency between waypoints;
      `calibrate.py` mini net on 5% known sources; `train.py` one run; `queue.py` an experiment file
-     (resumable); `evaluate.py` tables against MUSIC4, LoS groups, paired bootstrap
+     (resumable); `evaluate.py` tables against MUSIC4 (median, p90, RMSE, MAE, 2D, vertical), LoS groups, paired bootstrap;
+     every run also stores the chart quality (TW, CT, KS against the true positions)
    - `csi/`: whole CSI. `input.py` taps aligned on the detected preamble, phase and level fixed;
      `models.py` row encoders mlp, linear, cnn (1D along the delay), array (3D over the 4 x 4 antennas and delay)
    - `feat/`: covariance + ADP. `features.py`, `input.py`; `models.py` two branches with fusion

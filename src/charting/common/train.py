@@ -10,7 +10,8 @@ true positions, loss, training loop, calibration on the known sources, errors.
 
 Output in results/charting/<scenario>/<pipeline>/<name>/:
     config.json    the full config of the run
-    metrics.json   median / p90 / MAE of the 3D error, 2D and vertical median, number of sources, parameters,
+    metrics.json   median / p90 / RMSE / MAE of the 3D error, 2D and vertical median, chart quality (TW, CT, KS of
+                   the chart against the true positions, src/metrics/metrics.py), number of sources, parameters,
                    training time, share of active triplets at the end
     errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n)
     chart.npz      Z (S, odim) of every source
@@ -34,6 +35,7 @@ from src.charting.common.calibrate import calibrate
 from src.charting.common.data import ROOT, load_received
 from src.charting.common.losses import triplet, multi_view
 from src.charting.common.triplets import TrueTriplets
+from src.metrics.metrics import chart_quality
 
 PIPELINES = ("csi", "feat")
 
@@ -165,8 +167,10 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
     e3, e2, ez = np.linalg.norm(diff, axis=2), np.linalg.norm(diff[..., :2], axis=2), np.abs(diff[..., 2])
     m = lambda e, f: float(np.mean([f(x) for x in e]))                       # noqa: E731, mean over draws
     met = dict(n=int(len(ev)), median=m(e3, np.median), p90=m(e3, lambda x: np.percentile(x, 90)),
-               mae=m(e3, np.mean), median_2d=m(e2, np.median), median_vert=m(ez, np.median),
+               rmse=m(e3, lambda x: np.sqrt(np.mean(x ** 2))), mae=m(e3, np.mean),
+               median_2d=m(e2, np.median), median_vert=m(ez, np.median),
                draws_median=[float(np.median(x)) for x in e3])
+    met.update({k: v for k, v in chart_quality(Z[ev], pos[ev]).items() if k in ("tw", "ct", "ks")})
     return met, dict(ids=ev, e3d=e3, e2d=e2, ez=ez)
 
 
@@ -183,7 +187,8 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     met, err = evaluate(Z, rec["pos"], rec["split"], rec["mask"], cfg)
     met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"])
     log(f"{scenario} {p}/{name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  "
-        f"p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  vertical {met['median_vert']:.2f} m"
+        f"p90 {met['p90']:.2f}  RMSE {met['rmse']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  "
+        f"vertical {met['median_vert']:.2f} m  | TW {met['tw']:.3f}  CT {met['ct']:.3f}  KS {met['ks']:.3f}"
         f"  | draws {', '.join(f'{x:.2f}' for x in met['draws_median'])}  | {info['train_s']:.0f} s")
     np.savez(out / "errors.npz", **err)
     np.savez(out / "chart.npz", Z=Z)
