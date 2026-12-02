@@ -1,13 +1,13 @@
 """
 Received dataset: every link of a scenario passed through the receiver once, with a
 fixed seed, so MUSIC and channel charting read the same acquisitions and the same noise.
-For each link: N acquisitions, each one a new transmission (random phase and start time,
-also with N = 1; --fixed-tx for the old time zero transmission with N = 1), each searched, tested and cut on its own; the estimated SNR from all
+For each link: N acquisitions (with N > 1 each one is a new transmission, random phase
+and start time; with N = 1 the source transmits at time zero and the whole signal is in the window), each searched, tested and cut on its own; the estimated SNR from all
 the preamble segments; the spatial covariance as the average of y y^H over all of them;
 usable if every acquisition is detected and the SNR is above eta.
 Charting features: with N = 1 the LS taps are stored (features computed when loading);
 with N > 1 the feature cov+adp_align is stored, with the second order terms of the taps
-summed over the N acquisitions (src/charting/features.py).
+summed over the N acquisitions (src/charting/feat/features.py).
 
 Run from the repo root: python -m src.receiver.make_received scenario1 --n-acq 1 [--nf 10]
 Output: data/received/<scenario>_N<n>_P<p>.npz, with _F<nf> added when the noise figure is not the
@@ -22,7 +22,7 @@ import numpy as np
 from src.common.config import P_TX_DBM, NOISE_FIGURE_DB, noise_floor_w, PFA, ZC_LENGTH
 from src.dataset.scenarios import eta_db as scenario_eta
 from src.receiver.receiver import acquire, process, LAGS
-from src.charting import features as FT
+from src.charting.feat import features as FT
 
 ROOT = Path(__file__).resolve().parents[2]
 IN_DIR, OUT_DIR = ROOT / "data" / "datasets", ROOT / "data" / "received"
@@ -34,7 +34,7 @@ def out_path(scenario, n_acq, p_tx_dbm=P_TX_DBM, nf_db=NOISE_FIGURE_DB):
     return OUT_DIR / f"{scenario}_N{n_acq}_P{p_tx_dbm:g}{tag}.npz"
 
 
-def main(scenario, n_acq=1, p_tx_dbm=P_TX_DBM, seed=0, nf_db=NOISE_FIGURE_DB, fixed_tx=False):
+def main(scenario, n_acq=1, p_tx_dbm=P_TX_DBM, seed=0, nf_db=NOISE_FIGURE_DB):
     noise_w = noise_floor_w(nf_db)
     eta = scenario_eta(scenario)                       # threshold of this scenario
     d = np.load(IN_DIR / f"{scenario}.npz")
@@ -52,7 +52,7 @@ def main(scenario, n_acq=1, p_tx_dbm=P_TX_DBM, seed=0, nf_db=NOISE_FIGURE_DB, fi
 
     t0 = time.time()
     for k in range(n):
-        out = [process(acquire(iq[k], rng, p_tx_dbm=p_tx_dbm, noise_w=noise_w, random_tx=not fixed_tx), noise_w=noise_w) for _ in range(n_acq)]
+        out = [process(acquire(iq[k], rng, p_tx_dbm=p_tx_dbm, noise_w=noise_w, random_tx=n_acq > 1), noise_w=noise_w) for _ in range(n_acq)]
         segs = np.stack([o["seg"] for o in out])                       # (n_acq, n_ant, 139)
         p = float(np.mean(np.abs(segs) ** 2))
         snr[k] = 10 * np.log10((p - noise_w) / noise_w) if p > noise_w else -np.inf
@@ -73,7 +73,7 @@ def main(scenario, n_acq=1, p_tx_dbm=P_TX_DBM, seed=0, nf_db=NOISE_FIGURE_DB, fi
     data = {c: d[c] for c in COPY}
     data.update(snr_db=snr, l_hat=l_hat, t_det=t_det, detected=detected, usable=usable, R=R,
                 heights_agl=d["heights_agl"], scenario=scenario, n_acq=n_acq, p_tx_dbm=p_tx_dbm,
-                seed=seed, nf_db=nf_db, random_tx=not fixed_tx, noise_w=noise_w, eta_db=eta, pfa=PFA, n_vectors=n_acq * ZC_LENGTH)
+                seed=seed, nf_db=nf_db, noise_w=noise_w, eta_db=eta, pfa=PFA, n_vectors=n_acq * ZC_LENGTH)
     if h_hat is not None:
         data["h_hat"] = h_hat
     if feat is not None:
@@ -91,6 +91,5 @@ if __name__ == "__main__":
     ap.add_argument("--p-tx", type=float, default=P_TX_DBM)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--nf", type=float, default=NOISE_FIGURE_DB, help="receiver noise figure [dB]")
-    ap.add_argument("--fixed-tx", action="store_true", help="old behaviour: with N = 1 transmission at time 0")
     a = ap.parse_args()
-    main(a.scenario, a.n_acq, a.p_tx, a.seed, a.nf, a.fixed_tx)
+    main(a.scenario, a.n_acq, a.p_tx, a.seed, a.nf)

@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from src.charting.triplets import TrueTriplets
+from src.charting.common.triplets import TrueTriplets
 
 
 def make(n=600, seed=0):

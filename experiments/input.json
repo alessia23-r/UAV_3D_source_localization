@@ -1,9 +1,6 @@
 {
-  "_what": "Input: whole CSI after the receiver alignment, covariance + ADP features",
+  "_what": "Input: whole CSI (csi pipeline, base model) against covariance + ADP (feat pipeline, base model)",
   "scenarios": ["urbancircle_d1"],
   "seeds": [0],
-  "runs": {
-    "csi_cnn": {"input": {"kind": "csi"}},
-    "feat_cnn": {"input": {"kind": "feat"}}
-  }
+  "runs": {"base_csi": {"pipeline": "csi"}, "base_feat": {"pipeline": "feat"}}
 }

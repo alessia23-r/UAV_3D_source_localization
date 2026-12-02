@@ -1,10 +1,12 @@
 """
 Comparison of charting runs with MUSIC4 on the same sources (src/music/run.py, same split and received file).
 
-    python -m src.charting.evaluate --scenarios urbancircle_d1 [scenario1_circle ...] --runs base_s0 [...]
-                                    [--set val|test] [--groups] [--out results/tables/<file>.txt]
+    python -m src.charting.common.evaluate --scenarios urbancircle_d1 [scenario1_circle ...]
+                                           --runs csi/cnn_mlp_M_s0 feat/cnn_mlp_M_s0 [...]
+                                           [--set val|test] [--groups] [--out results/tables/<file>.txt]
 
-A run name may hold several seeds: "base_s0+base_s1+base_s2" averages the error per source over them.
+A run is <pipeline>/<name> (folder in results/charting/<scenario>/). Several seeds:
+"csi/base_s0+csi/base_s1+csi/base_s2" averages the error per source over them.
 Main table: per scenario and run, median / p90 / MAE 3D, 2D and vertical median, number of sources, and the
 paired bootstrap of the median against MUSIC4 on the sources both localize (src/metrics/metrics.py).
 --groups adds the LoS groups (how many of the 4 strongest usable waypoints, the MUSIC4 ones, are LoS) and the
@@ -16,10 +18,10 @@ from pathlib import Path
 
 import numpy as np
 
-from src.charting import data as DATA
+from src.charting.common import data as DATA
 from src.metrics.metrics import paired_bootstrap
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = DATA.ROOT
 RES = ROOT / "results"
 
 

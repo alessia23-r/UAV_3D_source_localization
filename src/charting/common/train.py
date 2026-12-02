@@ -1,11 +1,15 @@
 """
-One charting run: configs/charting.json (+ changes) -> training -> chart -> calibration on the known sources -> errors.
+One charting run, for either pipeline:
 
-    python -m src.charting.train --scenario urbancircle_d1 --name base_s0 [--config configs/base.json]
-                                 [--set model.head=tf --set train.steps=16000 ...]
+    python -m src.charting.common.train --pipeline csi|feat --scenario urbancircle_d1 --name base_s0
+                                        [--config <json with changes>] [--set model.head=tf --set train.steps=16000]
 
-Output in results/charting/<scenario>/<name>/:
-    config.json    the full config of the run (after the overrides)
+The config is configs/<pipeline>.json plus the changes. The pipeline gives the input (src/charting/<pipeline>/
+input.py) and the networks (src/charting/<pipeline>/models.py); everything else is common: triplets from the
+true positions, loss, training loop, calibration on the known sources, errors.
+
+Output in results/charting/<scenario>/<pipeline>/<name>/:
+    config.json    the full config of the run
     metrics.json   median / p90 / MAE of the 3D error, 2D and vertical median, number of sources, parameters,
                    training time, share of active triplets at the end
     errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n)
@@ -17,6 +21,7 @@ with at least one usable waypoint.
 """
 import argparse
 import copy
+import importlib
 import json
 import time
 from pathlib import Path
@@ -24,15 +29,24 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.charting import data as DATA
-from src.charting.calibrate import calibrate
-from src.charting.losses import triplet, multi_view
-from src.charting.models import ChartNet, n_params
-from src.charting.triplets import TrueTriplets
+from src.charting.common.blocks import n_params
+from src.charting.common.calibrate import calibrate
+from src.charting.common.data import ROOT, load_received
+from src.charting.common.losses import triplet, multi_view
+from src.charting.common.triplets import TrueTriplets
 
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "configs" / "charting.json"
-DEFAULT = {k: v for k, v in json.loads(CONFIG.read_text()).items() if not k.startswith("_")}
+PIPELINES = ("csi", "feat")
+
+
+def default_config(pipeline):
+    cfg = json.loads((ROOT / "configs" / f"{pipeline}.json").read_text())
+    return {k: v for k, v in cfg.items() if not k.startswith("_")}
+
+
+def pipeline_modules(pipeline):
+    assert pipeline in PIPELINES, pipeline
+    return (importlib.import_module(f"src.charting.{pipeline}.input"),
+            importlib.import_module(f"src.charting.{pipeline}.models"))
 
 
 def merge(base, over):
@@ -101,11 +115,11 @@ def fit(cfg, X, mask, pos, split, log=print, device=None):
     Xg = to_device(X, mask, mu, sd, device)
     Mg = torch.from_numpy(mask).float().to(device)
     trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
-    net = ChartNet(cfg["input"]["kind"], D, W, mc["row"], mc["head"], mc["size"], mc["odim"],
-                   link_head=lc["mv"] > 0).to(device)
+    _, models = pipeline_modules(cfg["pipeline"])
+    net = models.Net(D, W, mc["row"], mc["head"], mc["size"], mc["odim"], link_head=lc["mv"] > 0).to(device)
     opt = torch.optim.Adam(net.parameters(), lr=tc["lr"])
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tc["lr"], total_steps=tc["steps"], pct_start=tc["warmup"])
-    log(f"input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
+    log(f"pipeline {cfg['pipeline']}, input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
         f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
     t0 = time.time()
     active = float("nan")
@@ -157,20 +171,20 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
 
 
 def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
-    out = Path(out_root) / scenario / name
+    p = cfg["pipeline"]
+    out = Path(out_root) / scenario / p / name
     out.mkdir(parents=True, exist_ok=True)
     log = Log(out / "log.txt")
     (out / "config.json").write_text(json.dumps(dict(cfg, scenario=scenario, name=name), indent=2))
-    rec = DATA.load_received(scenario)
-    if not rec["random_tx"]:
-        log("WARNING: received file made with the transmission at time zero (random_tx off)")
-    X = DATA.input_matrix(rec, scenario, cfg["input"])
+    rec = load_received(scenario)
+    inp, _ = pipeline_modules(p)
+    X = inp.build(rec, scenario, cfg["input"])
     Z, net, info = fit(cfg, X, rec["mask"], rec["pos"], rec["split"], log)
     met, err = evaluate(Z, rec["pos"], rec["split"], rec["mask"], cfg)
-    met.update(info, scenario=scenario, name=name, eval_set=cfg["eval_set"])
-    log(f"{scenario} {name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  p90 {met['p90']:.2f}  "
-        f"MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  vertical {met['median_vert']:.2f} m  "
-        f"| draws {', '.join(f'{x:.2f}' for x in met['draws_median'])}  | {info['train_s']:.0f} s")
+    met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"])
+    log(f"{scenario} {p}/{name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  "
+        f"p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  vertical {met['median_vert']:.2f} m"
+        f"  | draws {', '.join(f'{x:.2f}' for x in met['draws_median'])}  | {info['train_s']:.0f} s")
     np.savez(out / "errors.npz", **err)
     np.savez(out / "chart.npz", Z=Z)
     torch.save(net.state_dict(), out / "model.pt")
@@ -180,17 +194,19 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--pipeline", required=True, choices=PIPELINES)
     ap.add_argument("--scenario", required=True)
     ap.add_argument("--name", required=True)
-    ap.add_argument("--config", default=None, help="JSON with the keys to change from configs/charting.json")
+    ap.add_argument("--config", default=None, help="JSON with the keys to change from configs/<pipeline>.json")
     ap.add_argument("--set", action="append", default=[], help="key.sub=value, repeatable")
     a = ap.parse_args()
-    cfg = copy.deepcopy(DEFAULT)
+    cfg = default_config(a.pipeline)
     if a.config:
         cfg = merge(cfg, json.loads(Path(a.config).read_text()))
     for s in a.set:
         k, v = s.split("=", 1)
         set_path(cfg, k, v)
+    cfg["pipeline"] = a.pipeline
     run(a.scenario, a.name, cfg)
 
 

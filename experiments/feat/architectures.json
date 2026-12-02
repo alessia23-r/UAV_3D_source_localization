@@ -1,0 +1,8 @@
+{
+  "_what": "feat pipeline, architecture x size: two branches (covariance, ADP), embedding 32, true triplets",
+  "pipeline": "feat",
+  "scenarios": ["urbancircle_d1"],
+  "seeds": [0],
+  "runs": {"mlp_mlp": {"model": {"row": "mlp", "head": "mlp"}}, "cnn_mlp": {"model": {"row": "cnn", "head": "mlp"}}, "cnn_cnn": {"model": {"row": "cnn", "head": "cnn"}}, "cnn_tf": {"model": {"row": "cnn", "head": "tf"}}, "cnn_gru": {"model": {"row": "cnn", "head": "gru"}}},
+  "grid": {"model.size": ["S", "M", "L"]}
+}
