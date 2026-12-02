@@ -21,7 +21,9 @@ Steps (the build of scene_v4 of the first version of the thesis, Python only, no
 Flight area: the minimum area rectangle of the terrain, long side along u. Sources: uniform in the free area (terrain
 pulled in by EDGE_MARGIN, minus the building footprint grown by BUILDING_MARGIN), seed SOURCE_SEED, heights uniform in
 [H_MIN, H_MAX] (seed SOURCE_SEED + 1), as the first version of the thesis.
-Output scenes/rural/. The result is the scene of the first version of the thesis (scenes/scenario2).
+Output scenes/rural/. Against the scene of the first version (scenes/scenario2): terrain, windows and terrain grid
+identical, building with the same surface but another triangulation of its flat walls (the old one came from a
+version of the builder that was never committed).
 
     python -m src.scene.build_rural [--force]
 """

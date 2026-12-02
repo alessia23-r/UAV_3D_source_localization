@@ -11,7 +11,6 @@ Row encoders (model.row), the same weights on every row, rows of non usable wayp
 Architectures of the experiments (the same 7 in the feat pipeline): mlp_mlp, cnn_cnn, linear_tf (Transformer),
 cnn_mlp, cnn_tf, cnn_gru, array_mlp; every one in size S, M, L.
 """
-import torch
 import torch.nn as nn
 
 from src.charting.common.blocks import SIZES, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row

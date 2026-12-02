@@ -18,8 +18,11 @@ in `configs/scenarios.json`. Every scene has one set of sources shared by all it
   `circle5` (every 5 m), `lawn` (serpentine over the whole area, lines every 20 m, waypoints every 10 m), `lawnhalf`
   (half of the area), `lawn100` (at 100 m).
 - `src/scene/layout.py`: sources of the scene and waypoints -> `scenes/<scene>/layouts/<trajectory>.npz`.
-The current `plain`, `rural` and `urbansynth` scenes and the circle layouts are identical to those of the first
-version of the thesis (tests/test_scene.py against tests/reference/).
+Check against the first version of the thesis: `plain` and `urbansynth` are identical file by file; in `rural` the
+terrain, the windows, the terrain grid, the sources and the waypoints are identical, the building has the same surface
+but another triangulation of its flat walls (551 k instead of 760 k triangles: the old scene was built with a version
+of the builder that was never committed); the circle layouts are identical (tests/test_scene.py against
+tests/reference/).
 
 ## Pipeline (the same for both methods)
 1. `src/scene` (above) and `src/dataset`: ray tracing -> `data/datasets/<scenario>.npz`
@@ -49,7 +52,8 @@ version of the thesis (tests/test_scene.py against tests/reference/).
 `data/`, `scenes/` and `results/` are not in git.
 
 Tests: `python -m pytest -q tests` (layouts of the circle datasets rebuilt exactly, csi input invariant to the start time and phase of the transmission,
-triplets, model shapes of both pipelines, a short training run of both). Notebooks: `notebooks/01_received.ipynb`, `notebooks/02_results.ipynb`.
+triplets, model shapes of both pipelines, a short training run of both). Notebooks: `00_threshold` (audibility threshold of the receiver, Algorithm 1), `01_received` (usable links, SNR),
+`02_results` (runs against MUSIC4), `03_chart_maps` (charts and error maps), `04_scenario_compare`.
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt

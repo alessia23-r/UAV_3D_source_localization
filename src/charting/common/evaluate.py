@@ -13,7 +13,6 @@ paired bootstrap of the median against MUSIC4 on the sources both localize (src/
 number of usable waypoints, with the bootstrap against MUSIC4 in every group with at least 15 sources.
 """
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np

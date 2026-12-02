@@ -1,5 +1,4 @@
 import numpy as np
-import torch
 
 from src.charting.common.triplets import TrueTriplets
 
