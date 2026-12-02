@@ -40,3 +40,22 @@ def test_names():
     assert split("rural_lawnhalf") == ("rural", "lawnhalf")
     with pytest.raises(ValueError):
         split("rural_nothing")
+
+
+def test_urbandlr_scene():
+    """Scene 3 from the STL: one ground surface without holes outside the buildings, no downward copy of the floors."""
+    from src.scene import build_urbandlr as U
+    from src.scene.meshio import read_ply
+    if not U.RAW.exists():
+        pytest.skip(f"{U.RAW} missing")
+    U.build()
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    Vt, Ft = read_ply(U.OUT / "meshes" / "terrain_ground.ply")
+    g = unary_union([Polygon(t) for t in Vt[Ft][:, :, :2] if Polygon(t).area > 1e-9])
+    holes = unary_union([Polygon(r) for p in getattr(g, "geoms", [g]) for r in p.interiors])
+    assert len(getattr(g, "geoms", [g])) == 1 and holes.difference(U.footprint().buffer(0.1)).area < 1.0
+    Vb, Fb = read_ply(U.OUT / "meshes" / "buildings_concrete.ply")
+    n = np.cross(Vb[Fb[:, 1]] - Vb[Fb[:, 0]], Vb[Fb[:, 2]] - Vb[Fb[:, 0]])
+    a = np.linalg.norm(n, axis=1)
+    assert ((n[:, 2] / np.maximum(a, 1e-12) < -0.9) * a / 2).sum() < 0.02 * (a / 2).sum()   # undersides only (overhangs)
