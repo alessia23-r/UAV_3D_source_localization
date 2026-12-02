@@ -1,0 +1,61 @@
+{
+  "_what": "feat pipeline (two branches, covariance and ADP), the 7 architectures in size M (first screening): embedding 32, true triplets",
+  "pipeline": "feat",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "runs": {
+    "mlp_mlp": {
+      "model": {
+        "row": "mlp",
+        "head": "mlp"
+      }
+    },
+    "cnn_cnn": {
+      "model": {
+        "row": "cnn",
+        "head": "cnn"
+      }
+    },
+    "linear_tf": {
+      "model": {
+        "row": "linear",
+        "head": "tf"
+      }
+    },
+    "cnn_mlp": {
+      "model": {
+        "row": "cnn",
+        "head": "mlp"
+      }
+    },
+    "cnn_tf": {
+      "model": {
+        "row": "cnn",
+        "head": "tf"
+      }
+    },
+    "cnn_gru": {
+      "model": {
+        "row": "cnn",
+        "head": "gru"
+      }
+    },
+    "array_mlp": {
+      "model": {
+        "row": "array",
+        "head": "mlp"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  }
+}
