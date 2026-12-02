@@ -57,8 +57,8 @@ Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/01_thre
 
 Tests: `python -m pytest -q tests` (layouts of the circle datasets rebuilt exactly, csi input invariant to the start time and phase of the transmission,
 triplets, model shapes of both pipelines, a short training run of both). Notebooks: `00_scenes` (scenes and layouts, top views and 3D), `01_threshold` (audibility threshold of the receiver,
-Algorithm 1), `02_received` (usable links, lag, SNR), `03_chart_maps` (charts and error maps), `04_scenario_compare`
-(all runs, MUSIC4 against charting in every scenario).
+Algorithm 1), `02_received` (usable links, lag, SNR), `03_chart_maps` (charts and error maps), `04_results`
+(MUSIC4 and charting results as they arrive; cells added experiment by experiment).
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
