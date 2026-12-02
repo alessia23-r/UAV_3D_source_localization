@@ -23,3 +23,4 @@ plotly==7.2.0
 # tests and notebooks
 pytest
 ipykernel==7.3.0
+nbformat==5.10.4
