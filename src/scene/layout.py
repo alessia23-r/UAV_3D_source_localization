@@ -6,7 +6,9 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
     scenes/<scene>/layouts/<traj>.npz     sources (n, 3: x, y, height above ground), heights, waypoints (W, 3: x, y,
                                           height above the ground under the first waypoint), the format read by
                                           src/dataset/generate.py
-Every file is written once and loaded afterwards (--force to rebuild). The scene itself is built first if missing.
+Waypoints over no ground are dropped when the scene has an irregular outline (builder.outline(), urbandlr):
+the drone flies only over the delivered terrain. Every file is written once and loaded afterwards (--force to rebuild).
+The scene itself is built first if missing.
 
     python -m src.scene.layout plain_circle [--force]
 """
@@ -58,6 +60,14 @@ def make(name, force=False):
     xy, h = scene_sources(scene, force)
     p = dict(CONFIG["trajectories"][traj])
     W = waypoints(B.area(), p.pop("kind"), **p)
+    if hasattr(B, "outline"):                                 # irregular terrain: only waypoints over the ground
+        from shapely.geometry import Point
+        from shapely.prepared import prep
+        ground = prep(B.outline())
+        keep = [ground.contains(Point(x, y)) for x, y in W[:, :2]]
+        if not all(keep):
+            print(f"{name}: {len(W) - sum(keep)} of {len(W)} waypoints over no ground dropped")
+        W = W[keep]
     f.parent.mkdir(parents=True, exist_ok=True)
     np.savez(f, sources=np.c_[xy, h], heights=h, waypoints=W)
     print(f"{name}: {len(xy)} sources, {len(W)} waypoints at {W[0, 2]:g} m -> {f}")

@@ -7,7 +7,7 @@ Comparison of charting runs with MUSIC4 on the same sources (src/music/run.py, s
 
 A run is <pipeline>/<name> (folder in results/charting/<scenario>/). Several seeds:
 "csi/base_s0+csi/base_s1+csi/base_s2" averages the error per source over them.
-Main table: per scenario and run, median / p90 / RMSE / MAE 3D, 2D and vertical median, number of sources, and the
+Main table: per scenario and run, median / p90 / p95 / RMSE / MAE 3D, 2D and vertical median, number of sources, and the
 paired bootstrap of the median against MUSIC4 on the sources both localize (src/metrics/metrics.py).
 --groups adds the LoS groups (how many of the 4 strongest usable waypoints, the MUSIC4 ones, are LoS) and the
 number of usable waypoints, with the bootstrap against MUSIC4 in every group with at least 15 sources.
@@ -62,8 +62,8 @@ def verdict(a, b, ss):
 def stats(d, ss=None):
     e = np.array([d[s] for s in (d if ss is None else ss) if s in d])
     if len(e) == 0:
-        return "     -      -      -      -"
-    return f"{np.median(e):6.2f} {np.percentile(e, 90):6.2f} {np.sqrt(np.mean(e ** 2)):6.2f} {e.mean():6.2f}"
+        return "     -      -      -      -      -"
+    return f"{np.median(e):6.2f} {np.percentile(e, 90):6.2f} {np.percentile(e, 95):6.2f} {np.sqrt(np.mean(e ** 2)):6.2f} {e.mean():6.2f}"
 
 
 def main():
@@ -85,7 +85,7 @@ def main():
                 runs[r] = load_run(sc, r)
         out(f"\n{'=' * 110}\n{sc} ({a.set})" + ("" if mus else "  -- MUSIC4 missing: python -m src.music.run " + sc
                                                  + " --set " + a.set))
-        out(f"  {'model':<28}{'n':>6}  {'med':>6} {'p90':>6} {'RMSE':>6} {'MAE':>6}  {'2D':>6} {'vert':>6}   model - MUSIC4")
+        out(f"  {'model':<28}{'n':>6}  {'med':>6} {'p90':>6} {'p95':>6} {'RMSE':>6} {'MAE':>6}  {'2D':>6} {'vert':>6}   model - MUSIC4")
         for r, (e3, e2, ez) in runs.items():
             v = verdict(e3, mus[0], list(e3)) if mus else ""
             out(f"  {r[:28]:<28}{len(e3):>6}  {stats(e3)}  {np.median(list(e2.values())):6.2f} "
