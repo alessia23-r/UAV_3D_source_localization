@@ -1,6 +1,6 @@
 {
   "_what": "Default config of the csi pipeline (whole CSI); experiment files and --set change only some keys",
-  "input": {"whiten": "tap", "align": "lhat", "phase": "ref", "power": "source"},
+  "input": {"whiten": "none", "align": "lhat", "phase": "ref", "power": "source"},
   "model": {"row": "cnn", "head": "mlp", "size": "M", "odim": 32},
   "triplets": {"k": 20, "rings": [5, 10, 20, 40, 80], "p_next": 0.5, "local_frac": 0.5},
   "loss": {"kind": "hinge", "margin": 1.0, "aux": 0.0, "mv": 0.0},
