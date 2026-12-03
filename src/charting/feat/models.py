@@ -65,9 +65,9 @@ class Net(nn.Module):
             self.rows_cov, self.rows_adp = nn.Identity(), nn.Identity()
         else:
             raise ValueError(row)
-        if row == "none":                                               # flat: heads on all W x D numbers, small hidden
-            self.head_cov = HEADS[head](W, dict(sz, ro=N_COV, hh=128), odim)
-            self.head_adp = HEADS[head](W, dict(sz, ro=n_adp, hh=128), odim)
+        if row == "none":                                               # flat: heads on all W x D numbers
+            self.head_cov = HEADS[head](W, dict(sz, ro=N_COV), odim)
+            self.head_adp = HEADS[head](W, dict(sz, ro=n_adp), odim)
         else:
             self.head_cov, self.head_adp = HEADS[head](W, sz, odim), HEADS[head](W, sz, odim)
         self.fusion = nn.Sequential(nn.Linear(2 * odim, 64), nn.ReLU(), nn.Linear(64, odim))

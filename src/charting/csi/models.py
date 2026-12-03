@@ -38,8 +38,8 @@ class Net(nn.Module):
     def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False):
         super().__init__()
         sz = SIZES[size]
-        if row == "none":                                               # flat: head on all W x D numbers, small hidden
-            sz = dict(sz, ro=D, hh=128)
+        if row == "none":                                               # flat: head on all W x D numbers
+            sz = dict(sz, ro=D)
         self.rows = row_encoder(row, D, sz)
         self.head = HEADS[head](W, sz, odim)
         self.link = LinkHead(W, sz["ro"], odim) if link_head else None
