@@ -5,6 +5,8 @@ Comparison of charting runs with MUSIC4 on the same sources (src/music/run.py, s
                                            --runs csi/cnn_mlp_M_s0 feat/cnn_mlp_M_s0 [...]
                                            [--set val|test] [--groups] [--out results/tables/<file>.txt]
 
+With two runs or more, every run is also compared with the best one of the scenario (lowest median): paired
+bootstrap of the median on the sources both localize; "n.s." means not significantly worse than the best.
 A run is <pipeline>/<name> (folder in results/charting/<scenario>/). Several seeds:
 "csi/base_s0+csi/base_s1+csi/base_s2" averages the error per source over them.
 Main table: per scenario and run, median / p90 / p95 / RMSE / MAE 3D, 2D and vertical median, number of sources, and the
@@ -94,6 +96,13 @@ def main():
         if mus:
             out(f"  {'MUSIC4':<28}{len(mus[0]):>6}  {stats(mus[0])}  {np.median(list(mus[1].values())):6.2f} "
                 f"{np.median(list(mus[2].values())):6.2f}   localized {len(mus[0])} of {mus[3]}")
+
+        if len(runs) >= 2:
+            best = min(runs, key=lambda r: np.median(list(runs[r][0].values())))
+            out(f"\n  against the best model of {sc} ({best}): model - best")
+            for r, (e3, _, _) in runs.items():
+                if r != best:
+                    out(f"  {r[:28]:<28}  {verdict(e3, runs[best][0], list(e3))}")
 
         if a.groups and runs:
             G = source_groups(sc, a.set)
