@@ -74,13 +74,25 @@ def draw_scene(ax, sc, rec, used=None):
     used = np.ones(len(q), bool) if used is None else np.asarray(used, bool)
     ax.plot(np.r_[q[:, 0], q[:1, 0]], np.r_[q[:, 1], q[:1, 1]], "-", color="k", lw=1, zorder=5)
     ax.scatter(q[used, 0], q[used, 1], s=24, marker="^", color="#1f77b4", edgecolors="k", linewidths=0.5, zorder=6,
-               label=f"waypoints ({used.sum()})")
+               label="waypoints")
     if (~used).any():
         ax.scatter(q[~used, 0], q[~used, 1], s=24, marker="^", facecolors="none", edgecolors="0.4", linewidths=0.6,
-                   zorder=6, label=f"not used ({(~used).sum()})")
+                   zorder=6, label="waypoints not used")
     xy = np.r_[rec["pos"][:, :2], q[:, :2]]                    # the source area and the trajectory, 3 m margin
     lo, hi = xy.min(0) - 3, xy.max(0) + 3
     ax.set_xlim(lo[0], hi[0]); ax.set_ylim(lo[1], hi[1])
+
+
+def map_legend(fig, lost=False, unused=False):
+    # one legend for the whole figure, under the panels: trajectory and waypoints (and the markers of the panels)
+    from matplotlib.lines import Line2D
+    h = [Line2D([], [], color="k", lw=1, label="trajectory"),
+         Line2D([], [], color="#1f77b4", marker="^", ls="", mec="k", mew=0.5, label="waypoints")]
+    if unused:
+        h.append(Line2D([], [], color="0.4", marker="^", ls="", mfc="none", label="waypoints not used"))
+    if lost:
+        h.append(Line2D([], [], color="0.6", marker="x", ls="", label="source not localised"))
+    fig.legend(handles=h, loc="upper center", ncol=len(h), fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
 
 
 LOG_ERR = dict(cmap="magma_r", vmin=np.log10(0.2), vmax=np.log10(20))
@@ -94,7 +106,7 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
 
 def heat(ax, sc, rec, err, cell=5.0):
     # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
-    # grid starting at the lower left corner of the source area; grey: cells whose sources are all not localised;
+    # grid starting at the lower left corner of the source area; light blue: cells whose sources are all not localised;
     # white: no validation source
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
@@ -111,7 +123,8 @@ def heat(ax, sc, rec, err, cell=5.0):
             tot[i, j] += err[s]; cnt[i, j] += 1
     M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
     lost = np.where((allc > 0) & (cnt == 0), 1.0, np.nan)
-    ax.pcolormesh(ex, ey, lost.T, cmap="Greys", vmin=0, vmax=3, zorder=1)
+    from matplotlib.colors import ListedColormap
+    ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
     draw_scene(ax, sc, rec)
     ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
@@ -186,9 +199,8 @@ if REC:
         draw_scene(ax, sc, rec)
         ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]", title=sc)
         plt.colorbar(p, ax=ax, shrink=0.8, label="usable waypoints")
-        ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle("Validation sources, coloured by their number of usable waypoints", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, "v0_scenarios.png"); plt.show()
+    fig.suptitle("Validation sources, coloured by their number of usable waypoints (grey: buildings)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, "v0_scenarios.png"); plt.show()
 """),
     ("md", r"""
 ## V.1 MUSIC4 on the validation sources
@@ -281,13 +293,13 @@ if have:
         lost = np.setdiff1d(ev, m["ids"])
         p = ax.scatter(rec["pos"][m["ids"], 0], rec["pos"][m["ids"], 1], c=np.log10(m["e3"]), s=6, cmap="magma_r", zorder=3,
                        vmin=np.log10(0.2), vmax=np.log10(20))
-        ax.scatter(rec["pos"][lost, 0], rec["pos"][lost, 1], marker="x", s=10, color="0.6", zorder=3, label=f"not localised ({len(lost)})")
+        ax.scatter(rec["pos"][lost, 0], rec["pos"][lost, 1], marker="x", s=10, color="0.6", zorder=3)
         draw_scene(ax, sc, rec)
         cb = plt.colorbar(p, ax=ax, shrink=0.8, label="3D error [m]")
         cb.set_ticks(np.log10([0.2, 0.5, 1, 2, 5, 10, 20])); cb.set_ticklabels(["0.2", "0.5", "1", "2", "5", "10", "20"])
-        ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]", title=sc); ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle("MUSIC4 3D error of every validation source", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, "v1_music_map.png"); plt.show()
+        ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]", title=f"{sc}: {len(lost)} not localised")
+    fig.suptitle("MUSIC4 3D error of every validation source (grey: buildings)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig, lost=True); save(fig, "v1_music_map.png"); plt.show()
 """),
     ("code", r"""
 if have:
@@ -296,10 +308,10 @@ if have:
         e = dict(zip(MUSIC[sc]["ids"].tolist(), MUSIC[sc]["e3"]))
         pc = heat(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
-        ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m"); ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m (grey: sources not localised), buildings and trajectory",
+        ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m")
+    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m (grey: buildings, light blue: sources not localised, white: no source)",
                  x=0.01, ha="left")
-    plt.tight_layout(); save(fig, "v1_music_heatmap.png"); plt.show()
+    plt.tight_layout(); map_legend(fig); save(fig, "v1_music_heatmap.png"); plt.show()
 """),
     ("code", r"""
 if have:
@@ -308,10 +320,10 @@ if have:
         e = dict(zip(MUSIC[sc]["ids"].tolist(), MUSIC[sc]["e3"]))
         pc = smooth(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
-        ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m"); ax.legend(fontsize=8, loc="lower right")
+        ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m")
     fig.suptitle("MUSIC4: continuous map of the 3D error (Gaussian weighted mean of the sources, sigma 5 m; "
-                 "blank: no source within 10 m, buildings)", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, "v1_music_smooth.png"); plt.show()
+                 "grey: buildings, white: no source within 10 m)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, "v1_music_smooth.png"); plt.show()
 """),
     ("md", r"""
 ## V.2 csi pipeline (whole CSI)
@@ -542,14 +554,13 @@ def fig_map(T, ERR, p, loss="tri"):
         lost = np.setdiff1d(rec["split"]["val"], ids)
         pc = ax.scatter(rec["pos"][ids, 0], rec["pos"][ids, 1], c=np.log10(v), s=6, cmap="magma_r", zorder=3,
                         vmin=np.log10(0.2), vmax=np.log10(20))
-        ax.scatter(rec["pos"][lost, 0], rec["pos"][lost, 1], marker="x", s=10, color="0.6", zorder=3, label=f"not localised ({len(lost)})")
+        ax.scatter(rec["pos"][lost, 0], rec["pos"][lost, 1], marker="x", s=10, color="0.6", zorder=3)
         draw_scene(ax, sc, rec)
         cb = plt.colorbar(pc, ax=ax, shrink=0.8, label="3D error [m]")
         cb.set_ticks(np.log10([0.2, 0.5, 1, 2, 5, 10, 20])); cb.set_ticklabels(["0.2", "0.5", "1", "2", "5", "10", "20"])
-        ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]", title=f"{sc}: median {np.median(v):.2f} m")
-        ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: 3D error of every validation source", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, f"v_{p}_map_{loss}.png"); plt.show()
+        ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]", title=f"{sc}: median {np.median(v):.2f} m, {len(lost)} not localised")
+    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: 3D error of every validation source (grey: buildings)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig, lost=True); save(fig, f"v_{p}_map_{loss}.png"); plt.show()
 
 
 def fig_smooth(T, ERR, p, loss="tri"):
@@ -567,10 +578,10 @@ def fig_smooth(T, ERR, p, loss="tri"):
         e = ERR[(sc, best, loss)]
         pc = smooth(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
-        ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m"); ax.legend(fontsize=8, loc="lower right")
+        ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m")
     fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: continuous map of the 3D error "
-                 "(Gaussian weighted mean, sigma 5 m)", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, f"v_{p}_smooth_{loss}.png"); plt.show()
+                 "(Gaussian weighted mean, sigma 5 m; grey: buildings, white: no source within 10 m)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_smooth_{loss}.png"); plt.show()
 
 
 def fig_heat(T, ERR, p, loss="tri"):
@@ -588,9 +599,10 @@ def fig_heat(T, ERR, p, loss="tri"):
         e = ERR[(sc, best, loss)]
         pc = heat(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
-        ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m"); ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error in cells of 5 x 5 m", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, f"v_{p}_heatmap_{loss}.png"); plt.show()
+        ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m")
+    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error in cells of 5 x 5 m "
+                 "(grey: buildings, light blue: sources not localised, white: no source)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_heatmap_{loss}.png"); plt.show()
 
 
 def fig_cdfs(ERR, p, loss="tri"):
