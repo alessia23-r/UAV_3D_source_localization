@@ -834,21 +834,6 @@ fig_gauss(FEAT, FEAT_ERR, "feat", "tri_mv")
 fig_quality_cost(FEAT, "feat")
 """),
     ("md", r"""
-## Charting runs, raw table
-Every run found in `results/charting/` (all pipelines, sizes and names).
-"""),
-    ("code", r"""
-rows = []
-for sc in SCEN:
-    for f in sorted((ROOT / "results" / "charting" / sc).glob("*/*/metrics.json")):
-        m = json.loads(f.read_text())
-        rows.append({k: m.get(k) for k in ("scenario", "pipeline", "name", "eval_set", "n", "median", "p90", "p95", "rmse", "mae",
-                                           "median_2d", "median_vert", "tw", "ct", "ks", "params", "train_s")})
-RUNS = pd.DataFrame(rows)
-print(f"{len(RUNS)} charting runs (all, raw)" if len(RUNS) else "no charting run yet")
-RUNS.round(3)
-"""),
-    ("md", r"""
 ## V.4 Comparisons on the validation sources
 ### V.4.1 Loss tri against tri_mv
 For every pipeline, scenario and architecture with both runs: median 3D error with tri and with tri_mv and the

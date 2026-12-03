@@ -235,16 +235,6 @@ if len(R):
     fig.suptitle(f"Median 3D error against training time (waypoints {WP}, validation)", x=0.01, ha="left")
     plt.tight_layout(); save(fig, "error_vs_time.png"); plt.show()
 """),
-    ("md", r"""
-## Every run, raw
-All the runs in `results/charting/`, whatever their waypoints, size, loss or steps (for instance the tests
-without row encoder, `flat_*`).
-"""),
-    ("code", r"""
-cols = ["scenario", "pipeline", "run", "arch", "waypoints", "W", "size", "loss", "steps", "n", "median", "p90", "p95",
-        "tw", "ct", "ks", "params_M", "minutes"]
-ALL[cols].sort_values(["waypoints", "pipeline", "scenario", "median"]).round(2) if len(ALL) else "no run yet"
-"""),
 ]
 
 nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={}, source=t.strip("\n"),
