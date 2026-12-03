@@ -92,16 +92,19 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
     cb.set_ticks(np.log10(ERR_TICKS)); cb.set_ticklabels([f"{v:g}" for v in ERR_TICKS])
 
 
-def heat(ax, sc, rec, err, n=25):
-    # mean 3D error of the validation sources in each cell of an n x n grid over the source area; grey: cells whose
-    # sources are all not localised; white: no validation source
+def heat(ax, sc, rec, err, cell=5.0):
+    # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
+    # grid starting at the lower left corner of the source area; grey: cells whose sources are all not localised;
+    # white: no validation source
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
-    ex = np.linspace(xy[:, 0].min(), xy[:, 0].max(), n + 1)
-    ey = np.linspace(xy[:, 1].min(), xy[:, 1].max(), n + 1)
-    ix = np.clip(np.digitize(xy[:, 0], ex) - 1, 0, n - 1)
-    iy = np.clip(np.digitize(xy[:, 1], ey) - 1, 0, n - 1)
-    tot, cnt, allc = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+    x0, y0 = np.floor(xy.min(0) / cell) * cell
+    ex = np.arange(x0, xy[:, 0].max() + cell, cell)
+    ey = np.arange(y0, xy[:, 1].max() + cell, cell)
+    nx, ny = len(ex) - 1, len(ey) - 1
+    ix = np.clip(((xy[:, 0] - x0) // cell).astype(int), 0, nx - 1)
+    iy = np.clip(((xy[:, 1] - y0) // cell).astype(int), 0, ny - 1)
+    tot, cnt, allc = np.zeros((nx, ny)), np.zeros((nx, ny)), np.zeros((nx, ny))
     for s, i, j in zip(ev, ix, iy):
         allc[i, j] += 1
         if s in err:
@@ -294,7 +297,7 @@ if have:
         pc = heat(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m"); ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle("MUSIC4: mean 3D error on a 25 x 25 grid (grey: sources not localised), buildings and trajectory",
+    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m (grey: sources not localised), buildings and trajectory",
                  x=0.01, ha="left")
     plt.tight_layout(); save(fig, "v1_music_heatmap.png"); plt.show()
 """),
@@ -571,7 +574,7 @@ def fig_smooth(T, ERR, p, loss="tri"):
 
 
 def fig_heat(T, ERR, p, loss="tri"):
-    # mean 3D error on a 25 x 25 grid for the best architecture overall, drawn when the screening is complete
+    # mean 3D error in cells of 5 x 5 m for the best architecture overall, drawn when the screening is complete
     T = T[T["loss"] == loss]
     scs = [sc for sc in SCEN if sc in REC]
     missing = [(sc, a) for sc in scs for a in ARCH if (sc, a, loss) not in ERR]
@@ -586,7 +589,7 @@ def fig_heat(T, ERR, p, loss="tri"):
         pc = heat(ax, sc, REC[sc], e)
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m"); ax.legend(fontsize=8, loc="lower right")
-    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error on a 25 x 25 grid", x=0.01, ha="left")
+    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error in cells of 5 x 5 m", x=0.01, ha="left")
     plt.tight_layout(); save(fig, f"v_{p}_heatmap_{loss}.png"); plt.show()
 
 
