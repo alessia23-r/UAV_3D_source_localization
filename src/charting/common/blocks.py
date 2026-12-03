@@ -7,6 +7,7 @@ Heads, across the W row summaries (one per waypoint, in the flight order):
     tf    Transformer, one token per waypoint + learned waypoint embedding, CLS token, masked
     cnn   circular 1D convolutions along the waypoints (closed circle trajectory), then a linear layer
     gru   bidirectional GRU along the waypoints, last states -> linear
+    lstm  bidirectional LSTM along the waypoints (as gru, with a cell memory too), last states -> linear
 """
 import torch
 import torch.nn as nn
@@ -121,7 +122,18 @@ class GruHead(nn.Module):
         return self.o(torch.cat([h[0], h[1]], 1))
 
 
-HEADS = dict(mlp=MlpHead, tf=TfHead, cnn=CnnHead, gru=GruHead)
+class LstmHead(nn.Module):
+    def __init__(self, W, sz, odim):
+        super().__init__()
+        self.g = nn.LSTM(sz["ro"] + 1, sz["hg"], batch_first=True, bidirectional=True)
+        self.o = nn.Sequential(nn.Linear(2 * sz["hg"], sz["h2"]), nn.ReLU(), nn.Linear(sz["h2"], odim))
+
+    def forward(self, r, mk):
+        _, (h, _) = self.g(torch.cat([r, mk[..., None]], 2))
+        return self.o(torch.cat([h[0], h[1]], 1))
+
+
+HEADS = dict(mlp=MlpHead, tf=TfHead, cnn=CnnHead, gru=GruHead, lstm=LstmHead)
 
 
 class LinkHead(nn.Module):

@@ -6,5 +6,6 @@
   "loss": {"kind": "hinge", "margin": 1.0, "aux": 0.0, "mv": 0.0},
   "train": {"steps": 8000, "batch": 256, "lr": 0.001, "warmup": 0.05, "seed": 0},
   "calib": {"frac": 0.05, "draws": 3},
+  "waypoints": "all",
   "eval_set": "val"
 }

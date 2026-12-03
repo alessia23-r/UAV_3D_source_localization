@@ -1,0 +1,46 @@
+{
+  "_what": "csi pipeline (whole CSI), right half of the circle only (waypoints half_right), array row encoder (3D convolutions) with 4 heads in size M, loss tri",
+  "pipeline": "csi",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "base": {
+    "waypoints": "half_right"
+  },
+  "runs": {
+    "half_array_mlp": {
+      "model": {
+        "row": "array",
+        "head": "mlp"
+      }
+    },
+    "half_array_gru": {
+      "model": {
+        "row": "array",
+        "head": "gru"
+      }
+    },
+    "half_array_lstm": {
+      "model": {
+        "row": "array",
+        "head": "lstm"
+      }
+    },
+    "half_array_tf": {
+      "model": {
+        "row": "array",
+        "head": "tf"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  }
+}

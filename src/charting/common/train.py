@@ -13,12 +13,12 @@ Output in results/charting/<scenario>/<pipeline>/<name>/:
     metrics.json   median / p90 / p95 / RMSE / MAE of the 3D error, 2D and vertical median, chart quality (TW, CT, KS of
                    the chart against the true positions, src/metrics/metrics.py), number of sources, parameters,
                    training time, share of active triplets at the end
-    errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n)
+    errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n), keep (waypoints used)
     chart.npz      Z (S, odim) of every source
     model.pt       weights
     log.txt        what is printed
 The evaluated sources are the `eval_set` sources (val for the screening, test for the final comparison)
-with at least one usable waypoint. With eval_set test the final model is trained on train + val (80% of the
+with at least one usable waypoint among the kept ones (config "waypoints", src/common/waypoints.py). With eval_set test the final model is trained on train + val (80% of the
 sources) and its known sources are drawn from them; the screening (val) trains on train only (70%).
 """
 import argparse
@@ -36,6 +36,7 @@ from src.charting.common.calibrate import calibrate
 from src.charting.common.data import ROOT, load_received
 from src.charting.common.losses import triplet, multi_view
 from src.charting.common.triplets import TrueTriplets
+from src.common.waypoints import select
 from src.metrics.metrics import chart_quality
 
 PIPELINES = ("csi", "feat")
@@ -84,38 +85,42 @@ class Log:
             self.f.flush()
 
 
-def standardise(X, mask, train, max_rows=200_000, seed=0):
-    """Mean and std per component over the usable rows of the train sources (a random subset of rows)."""
+def standardise(X, mask, train, keep, max_rows=200_000, seed=0):
+    """Mean and std per component over the usable rows of the train sources (a random subset of rows).
+    X has every waypoint, mask only the kept ones (keep: their columns in X)."""
     s, w = np.nonzero(mask[train])
     s = np.asarray(train)[s]
     if len(s) > max_rows:
         k = np.random.default_rng(seed).choice(len(s), max_rows, replace=False)
         s, w = s[k], w[k]
     order = np.argsort(s, kind="stable")
-    rows = np.asarray(X[s[order], w[order]], np.float32)
+    rows = np.asarray(X[s[order], keep[w[order]]], np.float32)
     return rows.mean(0), rows.std(0) + 1e-6
 
 
-def to_device(X, mask, mu, sd, device, chunk=1024):
-    S, W, D = X.shape
+def to_device(X, mask, mu, sd, device, keep, chunk=1024):
+    S, D, W = X.shape[0], X.shape[2], len(keep)
     Xg = torch.empty((S, W, D), dtype=torch.float16, device=device)
     for i in range(0, S, chunk):
-        x = (np.asarray(X[i:i + chunk], np.float32) - mu) / sd
+        x = (np.asarray(X[i:i + chunk], np.float32)[:, keep] - mu) / sd
         x[~mask[i:i + chunk]] = 0
         Xg[i:i + chunk] = torch.from_numpy(x.astype(np.float16)).to(device)
     return Xg
 
 
-def fit(cfg, X, mask, pos, split, log=print, device=None):
-    """Core of a run, without files: returns the chart Z, the network and training info."""
+def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None):
+    """Core of a run, without files: returns the chart Z, the network and training info.
+    X (S, W_all, D) has every waypoint; mask (S, W) only the kept ones, keep their columns in X (None: all)."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     tc, lc, mc = cfg["train"], cfg["loss"], cfg["model"]
     torch.manual_seed(tc["seed"])
-    S, W, D = X.shape
+    keep = np.arange(X.shape[1]) if keep is None else np.asarray(keep)
+    S, W, D = X.shape[0], len(keep), X.shape[2]
+    assert mask.shape == (S, W), (mask.shape, S, W)
     train = split["train"]
     has_input = mask.any(1)
-    mu, sd = standardise(X, mask, train, seed=tc["seed"])
-    Xg = to_device(X, mask, mu, sd, device)
+    mu, sd = standardise(X, mask, train, keep, seed=tc["seed"])
+    Xg = to_device(X, mask, mu, sd, device, keep)
     Mg = torch.from_numpy(mask).float().to(device)
     trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
     _, models = pipeline_modules(cfg["pipeline"])
@@ -188,9 +193,14 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     split = rec["split"]
     if cfg["eval_set"] == "test":                             # final model: train + val (80%)
         split = dict(split, train=split["trainval"])
-    Z, net, info = fit(cfg, X, rec["mask"], rec["pos"], split, log)
-    met, err = evaluate(Z, rec["pos"], split, rec["mask"], cfg)
-    met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"])
+    wp = cfg.get("waypoints", "all")
+    keep = select(rec["q"], wp)                               # switched off waypoints: their rows are removed
+    mask = rec["mask"][:, keep]
+    log(f"waypoints {wp}: {len(keep)} of {rec['W']}")
+    Z, net, info = fit(cfg, X, mask, rec["pos"], split, log, keep=keep)
+    met, err = evaluate(Z, rec["pos"], split, mask, cfg)
+    err["keep"] = keep
+    met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"], waypoints=wp, W=int(len(keep)))
     log(f"{scenario} {p}/{name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  "
         f"p90 {met['p90']:.2f}  p95 {met['p95']:.2f}  RMSE {met['rmse']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  "
         f"vertical {met['median_vert']:.2f} m  | TW {met['tw']:.3f}  CT {met['ct']:.3f}  KS {met['ks']:.3f}"
