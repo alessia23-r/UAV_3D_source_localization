@@ -107,9 +107,9 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
 def heat(ax, sc, rec, err, cell=5.0, fill=False):
     # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
     # grid starting at the lower left corner of the source area; light blue: cells whose sources are all not localised;
-    # white: no validation source. fill=True (interpolation of the empty cells from the 8 cells around them): with at
-    # least 2 measured neighbours the cell takes their mean; with no measured neighbour and at least 2 not localised
-    # ones it is not localised too (light blue); otherwise it stays white
+    # white: no validation source. fill=True (interpolation of the empty cells from the 8 cells around them): if the
+    # not localised neighbours are more than the measured ones the cell is not localised too (light blue); otherwise,
+    # with at least 2 measured neighbours, it takes their mean; otherwise it stays white
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
     x0, y0 = np.floor(xy.min(0) / cell) * cell
@@ -132,8 +132,8 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
         L = np.pad(np.isfinite(lost), 1)
         b = sum(L[1 + di:1 + di + nx, 1 + dj:1 + dj + ny].astype(int) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)
         empty = np.isnan(M) & (allc == 0)
-        F = np.where(empty & (k >= 2), np.nansum(nb, 0) / np.maximum(k, 1), np.nan)
-        lost = np.where(empty & (k == 0) & (b >= 2), 1.0, lost)
+        F = np.where(empty & (b <= k) & (k >= 2), np.nansum(nb, 0) / np.maximum(k, 1), np.nan)
+        lost = np.where(empty & (b > k), 1.0, lost)
         M = np.where(np.isfinite(F), F, M)
     from matplotlib.colors import ListedColormap
     ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
