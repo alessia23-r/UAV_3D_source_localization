@@ -16,7 +16,12 @@ choice: MUSIC4 as the reference, then the charting pipelines (csi, feat), their 
 
 Metrics of the 3D error per source: number of localised sources, median (with its 95% bootstrap interval), p90,
 p95, RMSE, MAE, 2D and vertical median, CDF; chart quality of the charting runs: TW, CT, KS. Figures are saved in
-`results/report/`. Everything missing is skipped.
+`results/report/` (`results/report/<waypoints>/` for a waypoint subset). Everything missing is skipped.
+
+**Waypoints** (`WP` in the next cell, `src/common/waypoints.py`): `"all"` the whole circle, `"half_right"` only
+the waypoints on the right half of the circle, the others switched off (MUSIC4 `results/music/<scenario>_val_half_right.npz`,
+charting runs `half_<architecture>_M_s0`). The switched off waypoints are not drawn and the trajectory is only the
+kept arc.
 """),
     ("code", r"""
 import os, sys, json
@@ -37,10 +42,14 @@ from src.metrics.groups import LOS_KEYS, source_groups
 from src.metrics.metrics import bootstrap_median_ci, cdf
 from src.scene.contour import contour, draw as draw_contour
 from src.scene.layout import CONFIG, split
+from src.common.waypoints import select, subset_rec
+
+WP = "half_right"                                  # "all" or "half_right"
+PRE, MTAG = ("", "") if WP == "all" else ("half_", f"_{WP}")   # run prefix and MUSIC4 file tag of the subset
 
 SCEN = ["plain_circle", "rural_circle", "urbansynth_circle"]   # urbandlr_circle when its geometry is final
 COL = {"plain_circle": "#2a78d6", "rural_circle": "#d6452a", "urbandlr_circle": "#7b3fbf", "urbansynth_circle": "#2a9d8f"}
-OUT = ROOT / "results" / "report"
+OUT = ROOT / "results" / "report" / ("" if WP == "all" else WP)
 OUT.mkdir(parents=True, exist_ok=True)
 pd.set_option("display.width", 200)
 
@@ -68,11 +77,14 @@ def save(fig, name):
 
 def draw_scene(ax, sc, rec, used=None):
     # contours of the scene (terrain, buildings, paved areas), the trajectory and its waypoints (used: the waypoints
-    # used, a boolean mask; the others are drawn hollow)
+    # used, a boolean mask; the others are drawn hollow); with a waypoint subset (WP) rec has only the kept
+    # waypoints, so the switched off ones are not drawn and the trajectory is the kept arc, not closed
     draw_contour(ax, split(sc)[0])
     q = rec["q"]
     used = np.ones(len(q), bool) if used is None else np.asarray(used, bool)
-    ax.plot(np.r_[q[:, 0], q[:1, 0]], np.r_[q[:, 1], q[:1, 1]], "-", color="k", lw=1, zorder=5)
+    closed = rec.get("W_all", rec["W"]) == rec["W"]
+    t = np.r_[q, q[:1]] if closed else q
+    ax.plot(t[:, 0], t[:, 1], "-", color="k", lw=1, zorder=5)
     ax.scatter(q[used, 0], q[used, 1], s=24, marker="^", color="#1f77b4", edgecolors="k", linewidths=0.5, zorder=6,
                label="waypoints")
     if (~used).any():
@@ -207,6 +219,8 @@ for sc in SCEN:
     except FileNotFoundError as ex:
         print(f"{sc}: {ex.filename} missing, skipped")
         continue
+    keep = select(rec["q"], WP)                     # waypoints switched on (all, or a subset)
+    rec, los = subset_rec(rec, keep), los[:, keep]
     REC[sc], LOS[sc] = rec, los
     GRP[sc] = source_groups(sc, "val", rec=rec, los=los)
     scene, traj = split(sc)
@@ -217,7 +231,7 @@ for sc in SCEN:
     shape = f"circle, radius {radius:.0f} m" if t["kind"] == "circle" else f"lawnmower, lines every {t['line']:g} m"
     rows.append({"scenario": sc, "scene": CONFIG["scenes"][scene]["what"],
                  "trajectory": f"{shape}, {t['alt']:g} m above the ground, one waypoint every {t['wp']:g} m",
-                 "sources": rec["S"], "waypoints": rec["W"], "val sources": len(ev),
+                 "sources": rec["S"], "waypoints": f"{rec['W']} of {rec['W_all']}", "val sources": len(ev),
                  "usable links [%]": 100 * m.mean(), "LoS among usable [%]": 100 * LOS[sc][m].mean(),
                  "val with >= 4 usable [%]": 100 * (m[ev].sum(1) >= 4).mean()})
 pd.DataFrame(rows).set_index("scenario").round(1) if rows else "no received file yet"
@@ -243,9 +257,9 @@ then the position. Sources with fewer than 4 usable waypoints are not localised.
     ("code", r"""
 MUSIC, rows = {}, []
 for sc in SCEN:
-    f = ROOT / "results" / "music" / f"{sc}_val.npz"
+    f = ROOT / "results" / "music" / f"{sc}_val{MTAG}.npz"
     if not f.exists():
-        print(f"{sc}: MUSIC4 on val not there yet (python -m src.music.run {sc} --set val), skipped")
+        print(f"{sc}: MUSIC4 on val not there yet (python -m src.music.run {sc} --set val --waypoints {WP}), skipped")
         continue
     z = np.load(f)
     ok = np.isfinite(z["est"]).all(1)
@@ -371,7 +385,7 @@ if have:
 """),
     ("md", r"""
 ## V.2 csi pipeline (whole CSI)
-Screening in size M: the 9 architectures (row encoder + head, `src/charting/csi/models.py`) with the loss tri and,
+Screening in size M: the architectures in `ARCH` (row encoder + head, `src/charting/csi/models.py`; whole circle: 9, half_right: the array encoder with the heads mlp, gru, lstm, tf) with the loss tri and,
 when they arrive, with tri_mv (runs `mv_<architecture>_M_s0`). Same validation sources as MUSIC4. Errors per
 source averaged over the 3 draws of the known sources; median with its 95% bootstrap interval; `vs_music` is the
 paired bootstrap of the median against MUSIC4 on the sources both localise, `vs_best` the same against the best
@@ -381,7 +395,8 @@ not significantly worse than it, a candidate finalist).
     ("code", r"""
 from src.charting.common.evaluate import load_run
 from src.metrics.metrics import paired_bootstrap
-ARCH = ["mlp_mlp", "linear_tf", "cnn_mlp", "cnn_cnn", "cnn_tf", "cnn_gru", "array_mlp", "array_gru", "array_tf"]
+ARCH = (["mlp_mlp", "linear_tf", "cnn_mlp", "cnn_cnn", "cnn_tf", "cnn_gru", "array_mlp", "array_gru", "array_tf"]
+        if WP == "all" else ["array_mlp", "array_gru", "array_lstm", "array_tf"])
 LOSSES = {"tri": "", "tri_mv": "mv_"}
 ACOL = dict(zip(ARCH, plt.cm.tab10(np.arange(len(ARCH)))))
 
@@ -402,7 +417,7 @@ def screening(p, size="M"):
     for sc in SCEN:
         for loss, pre in LOSSES.items():
             for a in ARCH:
-                d = ROOT / "results" / "charting" / sc / p / f"{pre}{a}_{size}_s0"
+                d = ROOT / "results" / "charting" / sc / p / f"{PRE}{pre}{a}_{size}_s0"
                 if not (d / "errors.npz").exists():
                     continue
                 e3, e2, ez = load_run(sc, f"{p}/{d.name}")

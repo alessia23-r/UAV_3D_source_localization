@@ -5,8 +5,10 @@ lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same rec
 rule and same split (src/common/split.py) as channel charting.
 
 Run from the repo root:
-    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50]
-Output: results/music/<scenario>[_F<nf>]_<set>.npz with
+    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right]
+With --waypoints (src/common/waypoints.py) only those waypoints are used; if the run with every waypoint is already
+there its angles are reused and only the positions are computed again (seconds).
+Output: results/music/<scenario>[_F<nf>]_<set>[_<waypoints>].npz with
     ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
 """
 import os
@@ -23,13 +25,14 @@ from src.common.config import NOISE_FIGURE_DB
 from src.common.split import split_sources
 from src.music.music import estimate_aoa
 from src.music.triangulate import localize
+from src.common.waypoints import WAYPOINTS, select
 from src.receiver.make_received import out_path
 
 ROOT = Path(__file__).resolve().parents[2]
 G = {}
 
 
-def init(scenario, nf):
+def init(scenario, nf, which="all"):
     z = np.load(out_path(scenario, 1, nf_db=nf))
     sidx, widx = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = sidx.max() + 1, widx.max() + 1
@@ -39,16 +42,26 @@ def init(scenario, nf):
     pos[sidx] = z["source_pos"]
     q = np.zeros((W, 3))
     q[widx] = z["drone_pos"]
-    G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W)
+    on = np.zeros(W, bool)
+    on[select(q, which)] = True                          # waypoints switched on
+    G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W, on=on)
 
 
-def one(s):
+def snr_row(s):
+    """SNR of the usable and switched on waypoints of source s, -inf elsewhere."""
     rows = G["row"][s]
     ok = (rows >= 0)
     use = np.zeros(G["W"], bool)
     use[ok] = G["usable"][rows[ok]]
+    use &= G["on"]
     sn = np.full(G["W"], -np.inf)
     sn[use] = G["snr"][rows[use]]
+    return use, sn
+
+
+def one(s):
+    rows = G["row"][s]
+    use, sn = snr_row(s)
     phi, th = np.full(G["W"], np.nan), np.full(G["W"], np.nan)
     for w in np.flatnonzero(use):
         phi[w], th[w], _ = estimate_aoa(G["R"][rows[w]].astype(complex))
@@ -63,9 +76,28 @@ def main():
     ap.add_argument("--nf", type=float, default=NOISE_FIGURE_DB)
     ap.add_argument("--set", default="test", choices=["test", "val"])
     ap.add_argument("--n", type=int, default=None, help="only the first n sources (quick test)")
+    ap.add_argument("--waypoints", default="all", choices=WAYPOINTS)
     a = ap.parse_args()
 
-    init(a.scenario, a.nf)
+    init(a.scenario, a.nf, a.waypoints)
+    out = ROOT / "results" / "music"
+    tag = "" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}"
+    base = out / f"{a.scenario}{tag}_{a.set}{'_n' + str(a.n) if a.n else ''}.npz"
+    f = base.with_name(base.stem + ("" if a.waypoints == "all" else f"_{a.waypoints}") + ".npz")
+    if a.waypoints != "all" and base.exists():           # angles of the run with every waypoint, positions again
+        z = np.load(base)
+        ids, phi, th = z["ids"], z["phi"].copy(), z["theta"].copy()
+        phi[:, ~G["on"]], th[:, ~G["on"]] = np.nan, np.nan
+        est = np.full((len(ids), 3), np.nan)
+        for i, s in enumerate(ids):
+            p, _ = localize(G["q"], phi[i], th[i], snr_row(s)[1], G["eta"])
+            if p is not None:
+                est[i] = p
+        e = np.linalg.norm(est - G["pos"][ids], axis=1)
+        np.savez(f, ids=ids, true=G["pos"][ids], est=est, phi=phi, theta=th, eta_db=G["eta"])
+        print(f"{a.waypoints}: {G['on'].sum()} of {G['W']} waypoints, angles from {base.name}; localized "
+              f"{np.isfinite(e).mean():.3f}, median 3D {np.nanmedian(e):.2f} m -> {f}", flush=True)
+        return
     ids = split_sources(len(G["pos"]))[a.set]
     if a.n:
         ids = ids[:a.n]
@@ -73,7 +105,7 @@ def main():
     est, phi, th = np.full((n, 3), np.nan), np.full((n, W), np.nan), np.full((n, W), np.nan)
     loc = {s: i for i, s in enumerate(ids)}
     t0 = time.time()
-    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf)) as pool:
+    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf, a.waypoints)) as pool:
         for k, (s, ph, t, p) in enumerate(pool.imap_unordered(one, ids, chunksize=8), 1):
             i = loc[s]
             phi[i], th[i], est[i] = ph, t, p
@@ -81,10 +113,7 @@ def main():
                 e = np.linalg.norm(est - G["pos"][ids], axis=1)
                 print(f"  {k}/{n} sources, {(time.time() - t0) / 60:.1f} min, localized {np.isfinite(e).mean():.3f}, "
                       f"median 3D so far {np.nanmedian(e):.2f} m", flush=True)
-    out = ROOT / "results" / "music"
     out.mkdir(parents=True, exist_ok=True)
-    tag = "" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}"
-    f = out / f"{a.scenario}{tag}_{a.set}{'_n' + str(a.n) if a.n else ''}.npz"
     np.savez(f, ids=ids, true=G["pos"][ids], est=est, phi=phi, theta=th, eta_db=G["eta"])
     print(f"saved -> {f} ({(time.time() - t0) / 60:.1f} min)", flush=True)
 
