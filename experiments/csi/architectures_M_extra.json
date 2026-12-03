@@ -1,0 +1,31 @@
+{
+  "_what": "csi pipeline (whole CSI), array_gru and array_tf in size M (screening, added): embedding 32, true triplets",
+  "pipeline": "csi",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "runs": {
+    "array_gru": {
+      "model": {
+        "row": "array",
+        "head": "gru"
+      }
+    },
+    "array_tf": {
+      "model": {
+        "row": "array",
+        "head": "tf"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  }
+}

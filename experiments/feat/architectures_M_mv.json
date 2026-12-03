@@ -51,6 +51,18 @@
         "row": "array",
         "head": "mlp"
       }
+    },
+    "mv_array_gru": {
+      "model": {
+        "row": "array",
+        "head": "gru"
+      }
+    },
+    "mv_array_tf": {
+      "model": {
+        "row": "array",
+        "head": "tf"
+      }
     }
   },
   "grid": {

@@ -114,6 +114,8 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
     #   at least as many not localised neighbours as measured ones (and at least 1) -> light blue (not localised)
     #   otherwise, at least 1 measured neighbour          -> mean of the measured neighbours
     #   repeated with the newly estimated cells until no white cell changes (runs of 2, 3, ... empty cells are filled too)
+    # Cells inside a building (centre in a building footprint, no source) are excluded a priori: never filled and
+    # never counted as neighbours, so that the filling does not run through the buildings
     from matplotlib.colors import ListedColormap
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
@@ -132,6 +134,10 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
             cnt[i, j] += 1
     M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)            # measured cells: mean error
     lost = (n_all > 0) & (cnt == 0)                                     # cells with sources, none localised
+    from shapely import contains_xy
+    bld = contour(split(sc)[0])["buildings"]
+    cx, cy = np.meshgrid(ex[:-1] + cell / 2, ey[:-1] + cell / 2, indexing="ij")
+    inside = (contains_xy(bld, cx, cy) if bld is not None else np.zeros((nx, ny), bool)) & (n_all == 0)
 
     if fill:
         def neighbours(A, pad):                                         # the 8 cells around every cell, (8, nx, ny)
@@ -142,7 +148,7 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
             nb_err = neighbours(M, np.nan)
             n_meas = np.isfinite(nb_err).sum(0)                         # measured (or already filled) neighbours
             n_lost = neighbours(lost, False).sum(0)                     # not localised neighbours
-            empty = np.isnan(M) & ~lost
+            empty = np.isnan(M) & ~lost & ~inside
             to_lost = empty & (n_lost >= n_meas) & (n_lost > 0)
             to_mean = empty & ~to_lost & (n_meas >= 1)
             if not (to_lost | to_mean).any():
@@ -365,7 +371,7 @@ if have:
 """),
     ("md", r"""
 ## V.2 csi pipeline (whole CSI)
-Screening in size M: the 7 architectures (row encoder + head, `src/charting/csi/models.py`) with the loss tri and,
+Screening in size M: the 9 architectures (row encoder + head, `src/charting/csi/models.py`) with the loss tri and,
 when they arrive, with tri_mv (runs `mv_<architecture>_M_s0`). Same validation sources as MUSIC4. Errors per
 source averaged over the 3 draws of the known sources; median with its 95% bootstrap interval; `vs_music` is the
 paired bootstrap of the median against MUSIC4 on the sources both localise, `vs_best` the same against the best
@@ -375,7 +381,7 @@ not significantly worse than it, a candidate finalist).
     ("code", r"""
 from src.charting.common.evaluate import load_run
 from src.metrics.metrics import paired_bootstrap
-ARCH = ["mlp_mlp", "linear_tf", "cnn_mlp", "cnn_cnn", "cnn_tf", "cnn_gru", "array_mlp"]
+ARCH = ["mlp_mlp", "linear_tf", "cnn_mlp", "cnn_cnn", "cnn_tf", "cnn_gru", "array_mlp", "array_gru", "array_tf"]
 LOSSES = {"tri": "", "tri_mv": "mv_"}
 ACOL = dict(zip(ARCH, plt.cm.tab10(np.arange(len(ARCH)))))
 
@@ -690,7 +696,7 @@ def fig_quality_cost(T, p):
     # median against chart quality (KS) and training time; colour: scenario, marker: architecture, open: tri_mv
     if not len(T):
         return
-    MK = dict(zip(ARCH, "o^sDvP*"))
+    MK = dict(zip(ARCH, "o^sDvP*Xh"))
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.4), sharey=True)
     for _, r in T.iterrows():
         kw = dict(marker=MK[r["architecture"]], s=40, edgecolors=COL[r["scenario"]],
