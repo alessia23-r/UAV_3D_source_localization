@@ -61,9 +61,15 @@ class Net(nn.Module):
             self.rows_cov, self.rows_adp = mlp_rows(N_COV, sz), mlp_rows(n_adp, sz)
         elif row == "linear":
             self.rows_cov, self.rows_adp = nn.Linear(N_COV, sz["ro"]), nn.Linear(n_adp, sz["ro"])
+        elif row == "none":                                             # no row encoder: the raw rows go to the heads
+            self.rows_cov, self.rows_adp = nn.Identity(), nn.Identity()
         else:
             raise ValueError(row)
-        self.head_cov, self.head_adp = HEADS[head](W, sz, odim), HEADS[head](W, sz, odim)
+        if row == "none":                                               # flat: heads on all W x D numbers, small hidden
+            self.head_cov = HEADS[head](W, dict(sz, ro=N_COV, hh=128), odim)
+            self.head_adp = HEADS[head](W, dict(sz, ro=n_adp, hh=128), odim)
+        else:
+            self.head_cov, self.head_adp = HEADS[head](W, sz, odim), HEADS[head](W, sz, odim)
         self.fusion = nn.Sequential(nn.Linear(2 * odim, 64), nn.ReLU(), nn.Linear(64, odim))
         self.link = LinkHead(W, 2 * sz["ro"], odim) if link_head else None
 

@@ -1,0 +1,25 @@
+{
+  "_what": "feat pipeline (two branches, flat_mlp: no row encoder, raw rows concatenated into the mlp head (ablation of the row encoder)",
+  "pipeline": "feat",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "runs": {
+    "flat_mlp": {
+      "model": {
+        "row": "none",
+        "head": "mlp"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  }
+}

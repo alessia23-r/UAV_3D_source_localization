@@ -24,6 +24,8 @@ def row_encoder(kind, D, sz):
         return mlp_rows(D, sz)
     if kind == "linear":
         return nn.Linear(D, sz["ro"])
+    if kind == "none":                                                  # no row encoder: the raw rows go to the head
+        return nn.Identity()
     if kind == "cnn":
         return Conv1dRows(2 * N_ANT, nt, sz)
     if kind == "array":
@@ -36,6 +38,8 @@ class Net(nn.Module):
     def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False):
         super().__init__()
         sz = SIZES[size]
+        if row == "none":                                               # flat: head on all W x D numbers, small hidden
+            sz = dict(sz, ro=D, hh=128)
         self.rows = row_encoder(row, D, sz)
         self.head = HEADS[head](W, sz, odim)
         self.link = LinkHead(W, sz["ro"], odim) if link_head else None

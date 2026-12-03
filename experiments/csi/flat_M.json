@@ -1,0 +1,25 @@
+{
+  "_what": "csi pipeline (whole CSI), flat_mlp: no row encoder, raw rows concatenated into the mlp head (ablation of the row encoder)",
+  "pipeline": "csi",
+  "scenarios": [
+    "plain_circle",
+    "rural_circle",
+    "urbansynth_circle"
+  ],
+  "seeds": [
+    0
+  ],
+  "runs": {
+    "flat_mlp": {
+      "model": {
+        "row": "none",
+        "head": "mlp"
+      }
+    }
+  },
+  "grid": {
+    "model.size": [
+      "M"
+    ]
+  }
+}
