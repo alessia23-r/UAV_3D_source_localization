@@ -1,6 +1,6 @@
 """
 Groups of sources for the NLoS study, the same for MUSIC4 and charting (src/charting/common/evaluate.py,
-notebooks/04_results.ipynb). A source is described by
+notebooks/04_preliminary_results.ipynb). A source is described by
 
   los4        how many of its 4 strongest usable waypoints (the ones MUSIC4 uses) have a direct path
               ("4", "3", "2", "1", "0"), or "<4" if it has fewer than 4 usable waypoints (MUSIC4 cannot localize it)
