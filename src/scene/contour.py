@@ -39,9 +39,9 @@ def contour(scene):
 
 
 def draw(ax, scene, terrain=True, buildings=True, paved=True):
-    """Draw the contours of a scene on a matplotlib axis: buildings filled light grey under the data (zorder 0.5)
-    and their outlines on top of it (zorder 4), so that a heatmap or a scatter never hides them; terrain outline and
-    paved areas (hatched) as thin lines."""
+    """Draw the contours of a scene on a matplotlib axis: buildings filled light grey on top of the data (zorder 3.5),
+    so that a heatmap cell that crosses a building is coloured only outside it, and their outlines on top (zorder 4);
+    terrain outline and paved areas (hatched) as thin lines."""
     c = contour(scene)
 
     def parts(g):
@@ -55,5 +55,5 @@ def draw(ax, scene, terrain=True, buildings=True, paved=True):
             ax.fill(*p.exterior.xy, facecolor="none", edgecolor="0.55", hatch="///", lw=0.5, zorder=0.6)
     if buildings:
         for p in parts(c["buildings"]):
-            ax.fill(*p.exterior.xy, facecolor="0.85", edgecolor="none", zorder=0.5)
+            ax.fill(*p.exterior.xy, facecolor="0.85", edgecolor="none", zorder=3.5)
             ax.plot(*p.exterior.xy, color="k", lw=1.2, zorder=4)
