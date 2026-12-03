@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from src.charting.common import data as DATA
+from src.metrics.groups import LOS_KEYS, source_groups
 from src.metrics.metrics import paired_bootstrap
 
 ROOT = DATA.ROOT
@@ -95,21 +96,11 @@ def main():
                 f"{np.median(list(mus[2].values())):6.2f}   localized {len(mus[0])} of {mus[3]}")
 
         if a.groups and runs:
-            rec = DATA.load_received(sc)
-            los = DATA.los_matrix(sc, rec["S"], rec["W"])
-            mask, snr, eta = rec["mask"], rec["snr"], rec["eta"]
-            ev = rec["split"][a.set]
-            grp, nau = {}, {}
-            for s in ev:
-                ok = np.flatnonzero(mask[s] & (snr[s] > eta))
-                grp[s] = "<4" if len(ok) < 4 else str(int(los[s, ok[np.argsort(-snr[s, ok])[:4]]].sum()))
-                nau[s] = int(mask[s].sum())
-            tables = [("LoS links among the 4 strongest usable waypoints", ["4", "3", "2", "1", "0", "<4"],
-                       lambda s, k: grp[s] == k)]
-            W = rec["W"]
-            bins = [("1-3", 1, 3), ("4-6", 4, 6), ("7-10", 7, 10), ("11-15", 11, 15), (f"16-{W}", 16, W)]
-            tables.append(("usable waypoints", [b[0] for b in bins],
-                           lambda s, k: dict((b[0], b[1:]) for b in bins)[k][0] <= nau[s] <= dict((b[0], b[1:]) for b in bins)[k][1]))
+            G = source_groups(sc, a.set)
+            grp = dict(zip(G["ids"].tolist(), G["los4"])); ubin = dict(zip(G["ids"].tolist(), G["usable_bin"]))
+            ev = G["ids"].tolist()
+            tables = [("LoS links among the 4 strongest usable waypoints", LOS_KEYS, lambda s, k: grp[s] == k),
+                      ("usable waypoints", G["bin_keys"], lambda s, k: ubin[s] == k)]
             for title, keys, member in tables:
                 out(f"\n  {sc}, median 3D [m] (n): {title}")
                 names = list(runs) + (["MUSIC4"] if mus else [])
