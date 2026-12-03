@@ -35,7 +35,7 @@ from IPython.display import display
 from src.charting.common.data import load_received, los_matrix
 from src.metrics.groups import LOS_KEYS, source_groups
 from src.metrics.metrics import bootstrap_median_ci, cdf
-from src.scene.contour import draw as draw_contour
+from src.scene.contour import contour, draw as draw_contour
 from src.scene.layout import CONFIG, split
 
 SCEN = ["plain_circle", "rural_circle", "urbansynth_circle"]   # urbandlr_circle when its geometry is final
@@ -110,6 +110,32 @@ def heat(ax, sc, rec, err, n=25):
     lost = np.where((allc > 0) & (cnt == 0), 1.0, np.nan)
     ax.pcolormesh(ex, ey, lost.T, cmap="Greys", vmin=0, vmax=3, zorder=1)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
+    draw_scene(ax, sc, rec)
+    ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
+    return pc
+
+
+def smooth(ax, sc, rec, err, sigma=5.0, step=1.0):
+    # continuous map of the error: at every point of a 1 m grid, the Gaussian weighted mean (sigma) of the 3D error
+    # of the validation sources around it; blank where the nearest localised source is farther than 2 sigma and
+    # inside the buildings. A smoothed estimate between the sources, not a measurement at every point
+    from shapely import contains_xy
+    ids = np.array([s for s in rec["split"]["val"] if s in err])
+    xy, e = rec["pos"][ids, :2], np.array([err[s] for s in ids])
+    gx = np.arange(xy[:, 0].min(), xy[:, 0].max() + step, step)
+    gy = np.arange(xy[:, 1].min(), xy[:, 1].max() + step, step)
+    GX, GY = np.meshgrid(gx, gy)
+    G = np.c_[GX.ravel(), GY.ravel()]
+    F = np.full(len(G), np.nan)
+    for i in range(0, len(G), 4096):
+        d2 = ((G[i:i + 4096, None, :] - xy[None]) ** 2).sum(-1)
+        w = np.exp(-0.5 * d2 / sigma ** 2)
+        ok = d2.min(1) <= (2 * sigma) ** 2
+        F[i:i + 4096] = np.where(ok, (w * e).sum(1) / np.maximum(w.sum(1), 1e-12), np.nan)
+    b = contour(split(sc)[0])["buildings"]
+    if b is not None:
+        F[contains_xy(b, G[:, 0], G[:, 1])] = np.nan
+    pc = ax.pcolormesh(gx, gy, np.log10(F.reshape(GX.shape)), shading="nearest", zorder=2, **LOG_ERR)
     draw_scene(ax, sc, rec)
     ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
     return pc
@@ -271,6 +297,18 @@ if have:
     fig.suptitle("MUSIC4: mean 3D error on a 25 x 25 grid (grey: sources not localised), buildings and trajectory",
                  x=0.01, ha="left")
     plt.tight_layout(); save(fig, "v1_music_heatmap.png"); plt.show()
+"""),
+    ("code", r"""
+if have:
+    fig, axes = plt.subplots(1, len(have), figsize=(5.2 * len(have), 4.8), squeeze=False)
+    for ax, sc in zip(axes[0], have):
+        e = dict(zip(MUSIC[sc]["ids"].tolist(), MUSIC[sc]["e3"]))
+        pc = smooth(ax, sc, REC[sc], e)
+        err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
+        ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m"); ax.legend(fontsize=8, loc="lower right")
+    fig.suptitle("MUSIC4: continuous map of the 3D error (Gaussian weighted mean of the sources, sigma 5 m; "
+                 "blank: no source within 10 m, buildings)", x=0.01, ha="left")
+    plt.tight_layout(); save(fig, "v1_music_smooth.png"); plt.show()
 """),
     ("md", r"""
 ## V.2 csi pipeline (whole CSI)
@@ -511,6 +549,27 @@ def fig_map(T, ERR, p, loss="tri"):
     plt.tight_layout(); save(fig, f"v_{p}_map_{loss}.png"); plt.show()
 
 
+def fig_smooth(T, ERR, p, loss="tri"):
+    # continuous map of the error (smooth) for the best architecture overall, drawn when the screening is complete
+    T = T[T["loss"] == loss]
+    scs = [sc for sc in SCEN if sc in REC]
+    missing = [(sc, a) for sc in scs for a in ARCH if (sc, a, loss) not in ERR]
+    if not scs or missing:
+        print(f"{p} {loss}: continuous map of the best architecture when the screening is complete ({len(missing)} runs missing)")
+        return
+    r = T[T["scenario"].isin(scs)].assign(r=lambda d: d.groupby("scenario")["median"].rank())
+    best = r.groupby("architecture")["r"].mean().idxmin()
+    fig, axes = plt.subplots(1, len(scs), figsize=(5.2 * len(scs), 4.8), squeeze=False)
+    for ax, sc in zip(axes[0], scs):
+        e = ERR[(sc, best, loss)]
+        pc = smooth(ax, sc, REC[sc], e)
+        err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
+        ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m"); ax.legend(fontsize=8, loc="lower right")
+    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: continuous map of the 3D error "
+                 "(Gaussian weighted mean, sigma 5 m)", x=0.01, ha="left")
+    plt.tight_layout(); save(fig, f"v_{p}_smooth_{loss}.png"); plt.show()
+
+
 def fig_heat(T, ERR, p, loss="tri"):
     # mean 3D error on a 25 x 25 grid for the best architecture overall, drawn when the screening is complete
     T = T[T["loss"] == loss]
@@ -603,7 +662,13 @@ fig_map(CSI, CSI_ERR, "csi", "tri_mv")
 fig_heat(CSI, CSI_ERR, "csi", "tri")
 """),
     ("code", r"""
+fig_smooth(CSI, CSI_ERR, "csi", "tri")
+"""),
+    ("code", r"""
 fig_heat(CSI, CSI_ERR, "csi", "tri_mv")
+"""),
+    ("code", r"""
+fig_smooth(CSI, CSI_ERR, "csi", "tri_mv")
 """),
     ("code", r"""
 fig_quality_cost(CSI, "csi")
@@ -649,7 +714,13 @@ fig_map(FEAT, FEAT_ERR, "feat", "tri_mv")
 fig_heat(FEAT, FEAT_ERR, "feat", "tri")
 """),
     ("code", r"""
+fig_smooth(FEAT, FEAT_ERR, "feat", "tri")
+"""),
+    ("code", r"""
 fig_heat(FEAT, FEAT_ERR, "feat", "tri_mv")
+"""),
+    ("code", r"""
+fig_smooth(FEAT, FEAT_ERR, "feat", "tri_mv")
 """),
     ("code", r"""
 fig_quality_cost(FEAT, "feat")
