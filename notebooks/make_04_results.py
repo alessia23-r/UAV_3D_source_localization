@@ -104,10 +104,11 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
     cb.set_ticks(np.log10(ERR_TICKS)); cb.set_ticklabels([f"{v:g}" for v in ERR_TICKS])
 
 
-def heat(ax, sc, rec, err, cell=5.0):
+def heat(ax, sc, rec, err, cell=5.0, fill=False):
     # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
     # grid starting at the lower left corner of the source area; light blue: cells whose sources are all not localised;
-    # white: no validation source
+    # white: no validation source. fill=True: every empty cell takes the mean of its measured neighbours (the 8 cells
+    # around it, light blue and empty ones excluded) and is dotted, so that measured and filled cells stay distinct
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
     x0, y0 = np.floor(xy.min(0) / cell) * cell
@@ -125,36 +126,18 @@ def heat(ax, sc, rec, err, cell=5.0):
     lost = np.where((allc > 0) & (cnt == 0), 1.0, np.nan)
     from matplotlib.colors import ListedColormap
     ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
+    if fill:
+        P = np.pad(M, 1, constant_values=np.nan)
+        nb = np.stack([P[1 + di:1 + di + nx, 1 + dj:1 + dj + ny] for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])
+        F = np.where(np.isnan(M) & (allc == 0), np.nanmean(np.where(np.isfinite(nb), nb, np.nan), 0), np.nan)
+        for i, j in zip(*np.where(np.isfinite(F))):
+            ax.add_patch(plt.Rectangle((ex[i], ey[j]), cell, cell, fill=False, hatch="...", lw=0, edgecolor="0.3", zorder=2.5))
+        M = np.where(np.isfinite(F), F, M)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
     draw_scene(ax, sc, rec)
     ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
     return pc
 
-
-def smooth(ax, sc, rec, err, sigma=5.0, step=1.0):
-    # continuous map of the error: at every point of a 1 m grid, the Gaussian weighted mean (sigma) of the 3D error
-    # of the validation sources around it, coloured everywhere in the source area except inside the buildings. Far
-    # from the sources (gaps, edges) the value is the mean of the nearest ones: a smoothed estimate, not a measurement
-    from shapely import contains_xy
-    ids = np.array([s for s in rec["split"]["val"] if s in err])
-    xy, e = rec["pos"][ids, :2], np.array([err[s] for s in ids])
-    gx = np.arange(xy[:, 0].min(), xy[:, 0].max() + step, step)
-    gy = np.arange(xy[:, 1].min(), xy[:, 1].max() + step, step)
-    GX, GY = np.meshgrid(gx, gy)
-    G = np.c_[GX.ravel(), GY.ravel()]
-    F = np.full(len(G), np.nan)
-    for i in range(0, len(G), 4096):
-        d2 = ((G[i:i + 4096, None, :] - xy[None]) ** 2).sum(-1)
-        w = np.exp(-0.5 * d2 / sigma ** 2)
-        w = np.where(w.sum(1, keepdims=True) > 1e-12, w, np.exp(-0.5 * (d2 - d2.min(1, keepdims=True)) / sigma ** 2))
-        F[i:i + 4096] = (w * e).sum(1) / w.sum(1)
-    b = contour(split(sc)[0])["buildings"]
-    if b is not None:
-        F[contains_xy(b, G[:, 0], G[:, 1])] = np.nan
-    pc = ax.pcolormesh(gx, gy, np.log10(F.reshape(GX.shape)), shading="nearest", zorder=2, **LOG_ERR)
-    draw_scene(ax, sc, rec)
-    ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
-    return pc
 """),
     ("md", r"""
 # Part V: validation
@@ -318,12 +301,12 @@ if have:
     fig, axes = plt.subplots(1, len(have), figsize=(5.2 * len(have), 4.8), squeeze=False)
     for ax, sc in zip(axes[0], have):
         e = dict(zip(MUSIC[sc]["ids"].tolist(), MUSIC[sc]["e3"]))
-        pc = smooth(ax, sc, REC[sc], e)
-        err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
+        pc = heat(ax, sc, REC[sc], e, fill=True)
+        err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m")
-    fig.suptitle("MUSIC4: continuous map of the 3D error (Gaussian weighted mean of the sources, sigma 5 m; "
-                 "grey: buildings)", x=0.01, ha="left")
-    plt.tight_layout(); map_legend(fig); save(fig, "v1_music_smooth.png"); plt.show()
+    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m, empty cells filled with the mean of the neighbouring cells "
+                 "(dotted; grey: buildings, light blue: sources not localised)", x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, "v1_music_heatmap_filled.png"); plt.show()
 """),
     ("md", r"""
 ## V.2 csi pipeline (whole CSI)
@@ -564,24 +547,25 @@ def fig_map(T, ERR, p, loss="tri"):
 
 
 def fig_smooth(T, ERR, p, loss="tri"):
-    # continuous map of the error (smooth) for the best architecture overall, drawn when the screening is complete
+    # heatmap with the empty cells filled (heat, fill=True) for the best architecture overall, when the screening is complete
     T = T[T["loss"] == loss]
     scs = [sc for sc in SCEN if sc in REC]
     missing = [(sc, a) for sc in scs for a in ARCH if (sc, a, loss) not in ERR]
     if not scs or missing:
-        print(f"{p} {loss}: continuous map of the best architecture when the screening is complete ({len(missing)} runs missing)")
+        print(f"{p} {loss}: filled heatmap of the best architecture when the screening is complete ({len(missing)} runs missing)")
         return
     r = T[T["scenario"].isin(scs)].assign(r=lambda d: d.groupby("scenario")["median"].rank())
     best = r.groupby("architecture")["r"].mean().idxmin()
     fig, axes = plt.subplots(1, len(scs), figsize=(5.2 * len(scs), 4.8), squeeze=False)
     for ax, sc in zip(axes[0], scs):
         e = ERR[(sc, best, loss)]
-        pc = smooth(ax, sc, REC[sc], e)
-        err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
+        pc = heat(ax, sc, REC[sc], e, fill=True)
+        err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m")
-    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: continuous map of the 3D error "
-                 "(Gaussian weighted mean, sigma 5 m; grey: buildings)", x=0.01, ha="left")
-    plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_smooth_{loss}.png"); plt.show()
+    fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error in cells of 5 x 5 m, empty cells "
+                 "filled with the mean of the neighbouring cells (dotted; grey: buildings, light blue: not localised)",
+                 x=0.01, ha="left")
+    plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_heatmap_filled_{loss}.png"); plt.show()
 
 
 def fig_heat(T, ERR, p, loss="tri"):
