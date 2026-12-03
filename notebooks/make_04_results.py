@@ -107,8 +107,9 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
 def heat(ax, sc, rec, err, cell=5.0, fill=False):
     # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
     # grid starting at the lower left corner of the source area; light blue: cells whose sources are all not localised;
-    # white: no validation source. fill=True: every empty cell with at least 2 measured neighbours (among the 8 cells
-    # around it; light blue and empty ones do not count) takes their mean; with fewer it stays white
+    # white: no validation source. fill=True (interpolation of the empty cells from the 8 cells around them): with at
+    # least 2 measured neighbours the cell takes their mean; with no measured neighbour and at least 2 not localised
+    # ones it is not localised too (light blue); otherwise it stays white
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
     x0, y0 = np.floor(xy.min(0) / cell) * cell
@@ -124,14 +125,18 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
             tot[i, j] += err[s]; cnt[i, j] += 1
     M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
     lost = np.where((allc > 0) & (cnt == 0), 1.0, np.nan)
-    from matplotlib.colors import ListedColormap
-    ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
     if fill:
         P = np.pad(M, 1, constant_values=np.nan)
         nb = np.stack([P[1 + di:1 + di + nx, 1 + dj:1 + dj + ny] for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])
         k = np.isfinite(nb).sum(0)
-        F = np.where(np.isnan(M) & (allc == 0) & (k >= 2), np.nansum(nb, 0) / np.maximum(k, 1), np.nan)
+        L = np.pad(np.isfinite(lost), 1)
+        b = sum(L[1 + di:1 + di + nx, 1 + dj:1 + dj + ny].astype(int) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)
+        empty = np.isnan(M) & (allc == 0)
+        F = np.where(empty & (k >= 2), np.nansum(nb, 0) / np.maximum(k, 1), np.nan)
+        lost = np.where(empty & (k == 0) & (b >= 2), 1.0, lost)
         M = np.where(np.isfinite(F), F, M)
+    from matplotlib.colors import ListedColormap
+    ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
     draw_scene(ax, sc, rec)
     ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
@@ -303,8 +308,8 @@ if have:
         pc = heat(ax, sc, REC[sc], e, fill=True)
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m")
-    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m, empty cells filled with the mean of at least 2 neighbouring "
-                 "cells (grey: buildings, light blue: sources not localised)", x=0.01, ha="left")
+    fig.suptitle("MUSIC4: mean 3D error in cells of 5 x 5 m, empty cells interpolated from the neighbouring cells "
+                 "(grey: buildings, light blue: not localised)", x=0.01, ha="left")
     plt.tight_layout(); map_legend(fig); save(fig, "v1_music_heatmap_filled.png"); plt.show()
 """),
     ("md", r"""
@@ -562,7 +567,7 @@ def fig_smooth(T, ERR, p, loss="tri"):
         err_colorbar(fig, ax, pc, "mean 3D error in the cell [m]")
         ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m")
     fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: mean 3D error in cells of 5 x 5 m, empty cells "
-                 "filled with the mean of at least 2 neighbouring cells (grey: buildings, light blue: not localised)",
+                 "interpolated from the neighbouring cells (grey: buildings, light blue: not localised)",
                  x=0.01, ha="left")
     plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_heatmap_filled_{loss}.png"); plt.show()
 
