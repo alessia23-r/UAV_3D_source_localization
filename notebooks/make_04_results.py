@@ -105,11 +105,16 @@ def err_colorbar(fig, ax, mappable, label="3D error [m]"):
 
 
 def heat(ax, sc, rec, err, cell=5.0, fill=False):
-    # mean 3D error of the validation sources in each square cell of `cell` metres (the same in every scenario),
-    # grid starting at the lower left corner of the source area; light blue: cells whose sources are all not localised;
-    # white: no validation source. fill=True (interpolation of the empty cells from the 8 cells around them): if the
-    # not localised neighbours are more than the measured ones the cell is not localised too (light blue); otherwise,
-    # with at least 2 measured neighbours, it takes their mean; otherwise it stays white
+    # Mean 3D error of the validation sources in square cells of `cell` metres (the same size in every scenario).
+    # Colour of a cell:
+    #   error colour   mean 3D error of its localised sources
+    #   light blue     it has sources, none localised
+    #   white          it has no validation source
+    # fill=True interpolates the white cells from the 8 cells around them:
+    #   at least as many not localised neighbours as measured ones (and at least 1) -> light blue (not localised)
+    #   otherwise, at least 2 measured neighbours         -> mean of the measured neighbours
+    #   otherwise                                         -> stays white
+    from matplotlib.colors import ListedColormap
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
     x0, y0 = np.floor(xy.min(0) / cell) * cell
@@ -118,25 +123,31 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
     nx, ny = len(ex) - 1, len(ey) - 1
     ix = np.clip(((xy[:, 0] - x0) // cell).astype(int), 0, nx - 1)
     iy = np.clip(((xy[:, 1] - y0) // cell).astype(int), 0, ny - 1)
-    tot, cnt, allc = np.zeros((nx, ny)), np.zeros((nx, ny)), np.zeros((nx, ny))
+
+    tot, cnt, n_all = np.zeros((nx, ny)), np.zeros((nx, ny)), np.zeros((nx, ny))
     for s, i, j in zip(ev, ix, iy):
-        allc[i, j] += 1
+        n_all[i, j] += 1
         if s in err:
-            tot[i, j] += err[s]; cnt[i, j] += 1
-    M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
-    lost = np.where((allc > 0) & (cnt == 0), 1.0, np.nan)
+            tot[i, j] += err[s]
+            cnt[i, j] += 1
+    M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)            # measured cells: mean error
+    lost = (n_all > 0) & (cnt == 0)                                     # cells with sources, none localised
+
     if fill:
-        P = np.pad(M, 1, constant_values=np.nan)
-        nb = np.stack([P[1 + di:1 + di + nx, 1 + dj:1 + dj + ny] for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])
-        k = np.isfinite(nb).sum(0)
-        L = np.pad(np.isfinite(lost), 1)
-        b = sum(L[1 + di:1 + di + nx, 1 + dj:1 + dj + ny].astype(int) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)
-        empty = np.isnan(M) & (allc == 0)
-        F = np.where(empty & (b <= k) & (k >= 2), np.nansum(nb, 0) / np.maximum(k, 1), np.nan)
-        lost = np.where(empty & (b > k), 1.0, lost)
-        M = np.where(np.isfinite(F), F, M)
-    from matplotlib.colors import ListedColormap
-    ax.pcolormesh(ex, ey, lost.T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
+        def neighbours(A, pad):                                         # the 8 cells around every cell, (8, nx, ny)
+            P = np.pad(A, 1, constant_values=pad)
+            return np.stack([P[1 + di:1 + di + nx, 1 + dj:1 + dj + ny]
+                             for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])
+        nb_err = neighbours(M, np.nan)
+        n_meas = np.isfinite(nb_err).sum(0)                             # measured neighbours
+        n_lost = neighbours(lost, False).sum(0)                         # not localised neighbours
+        empty = n_all == 0
+        to_lost = empty & (n_lost >= n_meas) & (n_lost > 0)
+        to_mean = empty & ~to_lost & (n_meas >= 2)
+        M = np.where(to_mean, np.nansum(nb_err, 0) / np.maximum(n_meas, 1), M)
+        lost = lost | to_lost
+
+    ax.pcolormesh(ex, ey, np.where(lost, 1.0, np.nan).T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
     draw_scene(ax, sc, rec)
     ax.set(aspect="equal", xlabel="x [m]", ylabel="y [m]")
