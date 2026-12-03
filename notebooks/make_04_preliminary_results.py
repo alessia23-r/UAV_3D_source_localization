@@ -1,5 +1,5 @@
 """
-Builds notebooks/04_results.ipynb (run from the repo root: python notebooks/make_04_results.py).
+Builds notebooks/04_preliminary_results.ipynb (run from the repo root: python notebooks/make_04_preliminary_results.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 
 CELLS = [
     ("md", r"""
-# 04 Results
+# 04 Preliminary results
 The results as they arrive, in two parts.
 
 **Part V, validation.** The validation sources (10% of the sources of each scenario) are used for every design
@@ -914,5 +914,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parent.joinpath("04_results.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"04_results written, {len(CELLS)} cells")
+Path(__file__).resolve().parent.joinpath("04_preliminary_results.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"04_preliminary_results written, {len(CELLS)} cells")
