@@ -1,5 +1,5 @@
 """
-Builds notebooks/05_preliminary_models.ipynb (run from the repo root: python notebooks/make_05_preliminary_models.py).
+Builds notebooks/05_preliminary_models.ipynb (run from the repo root: python notebooks/make/make_05_preliminary_models.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -251,5 +251,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parent.joinpath("05_preliminary_models.ipynb").write_text(json.dumps(nb, indent=1))
+Path(__file__).resolve().parents[1].joinpath("05_preliminary_models.ipynb").write_text(json.dumps(nb, indent=1))
 print(f"05_preliminary_models written, {len(CELLS)} cells")
