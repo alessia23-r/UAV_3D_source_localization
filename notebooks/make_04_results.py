@@ -112,8 +112,8 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
     #   white          it has no validation source
     # fill=True interpolates the white cells from the 8 cells around them:
     #   at least as many not localised neighbours as measured ones (and at least 1) -> light blue (not localised)
-    #   otherwise, at least 2 measured neighbours         -> mean of the measured neighbours
-    #   otherwise                                         -> stays white
+    #   otherwise, at least 1 measured neighbour          -> mean of the measured neighbours
+    #   repeated with the newly estimated cells until no white cell changes (runs of 2, 3, ... empty cells are filled too)
     from matplotlib.colors import ListedColormap
     ev = rec["split"]["val"]
     xy = rec["pos"][ev, :2]
@@ -138,14 +138,17 @@ def heat(ax, sc, rec, err, cell=5.0, fill=False):
             P = np.pad(A, 1, constant_values=pad)
             return np.stack([P[1 + di:1 + di + nx, 1 + dj:1 + dj + ny]
                              for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])
-        nb_err = neighbours(M, np.nan)
-        n_meas = np.isfinite(nb_err).sum(0)                             # measured neighbours
-        n_lost = neighbours(lost, False).sum(0)                         # not localised neighbours
-        empty = n_all == 0
-        to_lost = empty & (n_lost >= n_meas) & (n_lost > 0)
-        to_mean = empty & ~to_lost & (n_meas >= 2)
-        M = np.where(to_mean, np.nansum(nb_err, 0) / np.maximum(n_meas, 1), M)
-        lost = lost | to_lost
+        while True:                                                     # until no white cell can be filled any more
+            nb_err = neighbours(M, np.nan)
+            n_meas = np.isfinite(nb_err).sum(0)                         # measured (or already filled) neighbours
+            n_lost = neighbours(lost, False).sum(0)                     # not localised neighbours
+            empty = np.isnan(M) & ~lost
+            to_lost = empty & (n_lost >= n_meas) & (n_lost > 0)
+            to_mean = empty & ~to_lost & (n_meas >= 1)
+            if not (to_lost | to_mean).any():
+                break
+            M = np.where(to_mean, np.nansum(nb_err, 0) / np.maximum(n_meas, 1), M)
+            lost = lost | to_lost
 
     ax.pcolormesh(ex, ey, np.where(lost, 1.0, np.nan).T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
     pc = ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
