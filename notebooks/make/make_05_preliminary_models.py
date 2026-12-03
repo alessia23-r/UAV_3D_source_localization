@@ -117,6 +117,8 @@ rank, the same in every scenario) on the sources both localise: "n.s." means not
 """),
     ("code", r"""
 def ranking(p):
+    if not len(R):
+        print(f"{p}: no run yet"); return None
     t = R[R["pipeline"] == p]
     if not len(t):
         print(f"{p}: no run yet"); return None
