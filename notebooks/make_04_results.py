@@ -133,8 +133,8 @@ def heat(ax, sc, rec, err, cell=5.0):
 
 def smooth(ax, sc, rec, err, sigma=5.0, step=1.0):
     # continuous map of the error: at every point of a 1 m grid, the Gaussian weighted mean (sigma) of the 3D error
-    # of the validation sources around it; blank where the nearest localised source is farther than 2 sigma and
-    # inside the buildings. A smoothed estimate between the sources, not a measurement at every point
+    # of the validation sources around it, coloured everywhere in the source area except inside the buildings. Far
+    # from the sources (gaps, edges) the value is the mean of the nearest ones: a smoothed estimate, not a measurement
     from shapely import contains_xy
     ids = np.array([s for s in rec["split"]["val"] if s in err])
     xy, e = rec["pos"][ids, :2], np.array([err[s] for s in ids])
@@ -146,8 +146,8 @@ def smooth(ax, sc, rec, err, sigma=5.0, step=1.0):
     for i in range(0, len(G), 4096):
         d2 = ((G[i:i + 4096, None, :] - xy[None]) ** 2).sum(-1)
         w = np.exp(-0.5 * d2 / sigma ** 2)
-        ok = d2.min(1) <= (2 * sigma) ** 2
-        F[i:i + 4096] = np.where(ok, (w * e).sum(1) / np.maximum(w.sum(1), 1e-12), np.nan)
+        w = np.where(w.sum(1, keepdims=True) > 1e-12, w, np.exp(-0.5 * (d2 - d2.min(1, keepdims=True)) / sigma ** 2))
+        F[i:i + 4096] = (w * e).sum(1) / w.sum(1)
     b = contour(split(sc)[0])["buildings"]
     if b is not None:
         F[contains_xy(b, G[:, 0], G[:, 1])] = np.nan
@@ -322,7 +322,7 @@ if have:
         err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
         ax.set_title(f"{sc}: median {np.median(MUSIC[sc]['e3']):.2f} m")
     fig.suptitle("MUSIC4: continuous map of the 3D error (Gaussian weighted mean of the sources, sigma 5 m; "
-                 "grey: buildings, white: no source within 10 m)", x=0.01, ha="left")
+                 "grey: buildings)", x=0.01, ha="left")
     plt.tight_layout(); map_legend(fig); save(fig, "v1_music_smooth.png"); plt.show()
 """),
     ("md", r"""
@@ -580,7 +580,7 @@ def fig_smooth(T, ERR, p, loss="tri"):
         err_colorbar(fig, ax, pc, "smoothed mean 3D error [m]")
         ax.set_title(f"{sc}: median {np.median(list(e.values())):.2f} m")
     fig.suptitle(f"{p} {best} (best {p} architecture overall), loss {loss}: continuous map of the 3D error "
-                 "(Gaussian weighted mean, sigma 5 m; grey: buildings, white: no source within 10 m)", x=0.01, ha="left")
+                 "(Gaussian weighted mean, sigma 5 m; grey: buildings)", x=0.01, ha="left")
     plt.tight_layout(); map_legend(fig); save(fig, f"v_{p}_smooth_{loss}.png"); plt.show()
 
 
