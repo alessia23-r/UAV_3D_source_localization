@@ -5,7 +5,8 @@ Comparison of charting runs with MUSIC4 on the same sources (src/music/run.py, s
                                            --runs csi/cnn_mlp_M_s0 feat/cnn_mlp_M_s0 [...]
                                            [--set val|test] [--groups] [--out results/tables/<file>.txt]
 
-With two runs or more, every run is also compared with the best one of the scenario (lowest median): paired
+With two runs or more, every run is also compared with the best one overall (lowest mean rank of the median over
+the scenarios, among the runs present in the most scenarios; the same model for every scenario): paired
 bootstrap of the median on the sources both localize; "n.s." means not significantly worse than the best.
 A run is <pipeline>/<name> (folder in results/charting/<scenario>/). Several seeds:
 "csi/base_s0+csi/base_s1+csi/base_s2" averages the error per source over them.
@@ -80,6 +81,17 @@ def main():
     lines = []
     out = lambda s="": (print(s, flush=True), lines.append(s))              # noqa: E731
 
+    best_all, ranks = None, {}
+    if len(a.runs) >= 2:
+        for sc in a.scenarios:
+            med = {r: np.median(list(load_run(sc, r)[0].values())) for r in a.runs
+                   if all((RES / "charting" / sc / x / "errors.npz").exists() for x in r.split("+"))}
+            for k, r in enumerate(sorted(med, key=med.get), 1):
+                ranks.setdefault(r, []).append(k)
+        if ranks:
+            top = max(len(v) for v in ranks.values())
+            best_all = min((r for r in ranks if len(ranks[r]) == top), key=lambda r: np.mean(ranks[r]))
+
     for sc in a.scenarios:
         mus = load_music(sc, a.set)
         runs = {}
@@ -97,9 +109,10 @@ def main():
             out(f"  {'MUSIC4':<28}{len(mus[0]):>6}  {stats(mus[0])}  {np.median(list(mus[1].values())):6.2f} "
                 f"{np.median(list(mus[2].values())):6.2f}   localized {len(mus[0])} of {mus[3]}")
 
-        if len(runs) >= 2:
-            best = min(runs, key=lambda r: np.median(list(runs[r][0].values())))
-            out(f"\n  against the best model of {sc} ({best}): model - best")
+        if best_all in runs and len(runs) >= 2:
+            best = best_all
+            out(f"\n  against the best model overall ({best}, mean rank {np.mean(ranks[best]):.1f} over "
+                f"{len(ranks[best])} scenarios): model - best")
             for r, (e3, _, _) in runs.items():
                 if r != best:
                     out(f"  {r[:28]:<28}  {verdict(e3, runs[best][0], list(e3))}")
