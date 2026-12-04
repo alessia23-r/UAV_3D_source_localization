@@ -7,7 +7,8 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
                                           height above the ground under the first waypoint), the format read by
                                           src/dataset/generate.py; one key per named subset of the trajectory (street,
                                           ...): indices of its waypoints, in flight order
-A trajectory may override its parameters for one scene (per_scene). A named subset (subsets) is given per scene as
+A trajectory may override its parameters for one scene (per_scene); a route trajectory takes the vertices of the scene
+(routes) and exists only for the scenes listed there. A named subset (subsets) is given per scene as
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
 ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
 "sides": "NE" only those sides of the ring, contiguous, e.g. an L); a subset waypoint closer than margin to a
@@ -47,6 +48,11 @@ def params(scene, traj):
     p = dict(CONFIG["trajectories"][traj])
     p.update(p.pop("per_scene", {}).get(scene, {}))
     p.pop("subsets", None)
+    if "routes" in p:
+        routes = p.pop("routes")
+        if scene not in routes:
+            raise ValueError(f"{scene}_{traj}: no route for {scene} (configs/scenarios.json)")
+        p["route"] = routes[scene]
     return p
 
 
