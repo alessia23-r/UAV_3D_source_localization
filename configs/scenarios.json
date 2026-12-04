@@ -1,6 +1,6 @@
 {
   "_what": "scenario = scene + trajectory, named <scene>_<trajectory> (e.g. plain_circle). Every scene has one set of sources (density per m2 of free ground), shared by all its trajectories, so trajectories are compared on the same sources.",
-  "_trajectories": "circle: orbit at 20 m, a waypoint every 10 m of arc. circle100: the same orbit at 100 m. lawn: serpentine at 20 m (lines every 10 m, a waypoint every 10 m). Subsets of a serpentine (src/common/waypoints.py) need no new ray tracing: lawn<L>x<S> (coarser grid) and the named subsets (subsets), routes of lawn waypoints that never fly over a building, in flight order: per scene a list of route vertices on the lawn grid, or around k (the ring of lawn lines just outside the buildings grown by margin, moved k lines outwards). lshape: only two sides of the rural ring (east and north), more NLoS. square: urbansynth, the streets around the four central blocks. More named subsets can be added next to street. per_scene overrides the parameters for one scene.",
+  "_trajectories": "circle: orbit at 20 m, a waypoint every 10 m of arc. circle100: the same orbit at 100 m. lawn: serpentine at 20 m (lines every 10 m, a waypoint every 10 m). Subsets of a serpentine (src/common/waypoints.py) need no new ray tracing: lawn<L>x<S> (coarser grid) and the named subsets (subsets), routes of lawn waypoints that never fly over a building, in flight order: per scene a list of route vertices on the lawn grid, or around k (the ring of lawn lines just outside the buildings grown by margin, moved k lines outwards). lshape: only two sides of the rural ring (east and north), more NLoS. square: urbansynth, the streets around the four central blocks. More named subsets can be added next to street. square5, square10, square15: the square of urbansynth flown at 5, 10, 15 m (below some roofs), a route trajectory with its own ray tracing. per_scene overrides the parameters for one scene.",
   "scenes": {
     "plain":      {"builder": "build_plain",      "solver": "terrain",   "density": 1.0, "what": "real terrain, 100 x 100 m window of the DLR site (DGM1 + ATKIS), no buildings"},
     "rural":      {"builder": "build_rural",      "solver": "buildings", "density": 1.0, "what": "the DLR building and its terrain (Fusion OBJ)"},
@@ -22,6 +22,9 @@
                               "lshape": {"margin": 3.0,
                                          "rural": {"around": 1, "sides": "EN"}},
                               "square": {"margin": 3.0,
-                                         "urbansynth": [[30, 30], [90, 30], [90, 90], [30, 90], [30, 30]]}}}
+                                         "urbansynth": [[30, 30], [90, 30], [90, 90], [30, 90], [30, 30]]}}},
+    "square5":   {"kind": "route",  "alt": 5.0,   "wp": 10.0, "routes": {"urbansynth": [[30, 30], [90, 30], [90, 90], [30, 90], [30, 30]]}},
+    "square10":  {"kind": "route",  "alt": 10.0,  "wp": 10.0, "routes": {"urbansynth": [[30, 30], [90, 30], [90, 90], [30, 90], [30, 30]]}},
+    "square15":  {"kind": "route",  "alt": 15.0,  "wp": 10.0, "routes": {"urbansynth": [[30, 30], [90, 30], [90, 90], [30, 90], [30, 30]]}}
   }
 }

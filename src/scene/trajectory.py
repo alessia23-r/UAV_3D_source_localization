@@ -6,6 +6,8 @@ given by the scene builder). Waypoints are (x, y, height above the ground under 
              only over the first part of the area along u (part 0.5: half of the scene)
     circle   closed orbit centred on the area, radius = `radius` x the short side of the serpentine over the whole
              area (1/3, the flight of Viet and Romero), a waypoint every `wp` m of arc
+    route    polyline through the given vertices (x, y in the scene frame, closed if the last vertex equals the first),
+             a waypoint every `wp` m along every segment, corners kept: a street flown at its own height
 The parameters of every trajectory are in configs/scenarios.json.
 """
 import numpy as np
@@ -35,7 +37,21 @@ def circle(area, alt=20.0, wp=10.0, radius=1 / 3, line=20.0):
     return np.c_[c[0] + r * np.cos(a), c[1] + r * np.sin(a), np.full(n, alt)]
 
 
-KINDS = dict(lawn=lawn, circle=circle)
+def route(area, alt=20.0, wp=10.0, route=None):
+    R = np.asarray(route, float)
+    if R.ndim != 2 or R.shape[1] != 2 or len(R) < 2:
+        raise ValueError("route: at least two (x, y) vertices")
+    pts = [R[0]]
+    for a, b in zip(R[:-1], R[1:]):
+        n = max(int(np.ceil(np.linalg.norm(b - a) / wp - 1e-9)), 1)
+        pts.extend(a + (b - a) * (np.arange(1, n + 1) / n)[:, None])
+    P = np.array(pts)
+    if np.allclose(R[0], R[-1]):                                # closed route: no double first waypoint
+        P = P[:-1]
+    return np.c_[P, np.full(len(P), alt)]
+
+
+KINDS = dict(lawn=lawn, circle=circle, route=route)
 
 
 def waypoints(area, kind, **params):
