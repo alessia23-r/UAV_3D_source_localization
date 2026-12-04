@@ -1,0 +1,265 @@
+"""
+Builds notebooks/00_scenes.ipynb (run from the repo root: python notebooks/make/make_00_scenes.py).
+Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
+"""
+import json
+from pathlib import Path
+
+CELLS = [
+    ("md", r"""
+# 00 Scenes and trajectories
+The scenes and the layouts of the scenarios (`configs/scenarios.json`): meshes (terrain, pavement, buildings, windows),
+the sources and the drone trajectories. The scene and the layout are built if missing (`src/scene/layout.py`).
+
+Trajectories, all planar (height measured from the ground under the first waypoint):
+- `circle`: orbit at 20 m, a waypoint every 10 m of arc (the first datasets);
+- `circle100`: the same orbit at 100 m;
+- `lawn`: serpentine at 20 m on a 10 x 10 m grid.
+
+Subsets of the serpentine need no new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` (coarser grid) and the
+named subsets of the layout, `street` (waypoints that never fly over a building) and `lshape` (two sides of the rural
+ring, more NLoS).
+
+1. **Top views** of every scene with all its trajectories.
+2. **3D views** (plotly): rotate with the mouse, zoom with the wheel, click the legend to hide a layer; saved as
+   standalone HTML.
+3. **Line of sight**: geometric LoS of every link (`src/scene/nlos.py`, a ray test on the scene, 99.99-100% agreement
+   with the ray tracing on the circles): share of NLoS links and of sources with fewer than 4 LoS waypoints (MUSIC4
+   needs 4), per trajectory and subset.
+4. **LoS maps**: per waypoint, the share of sources it sees; per source, how many waypoints see it.
+
+Figures in `results/scenes/`. With many sources only MAX_SOURCES of them (random) are drawn.
+"""),
+    ("code", r"""
+import os, sys, json
+from pathlib import Path
+ROOT = Path.cwd()
+while not (ROOT / "src").is_dir() and ROOT != ROOT.parent:
+    ROOT = ROOT.parent
+os.chdir(ROOT); sys.path.insert(0, str(ROOT))
+
+import numpy as np
+import pandas as pd
+import matplotlib
+import matplotlib.pyplot as plt
+import plotly.graph_objects as go
+from IPython.display import display
+from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+from src.scene.layout import make, builder, CONFIG
+from src.scene.meshio import read_ply
+from src.common.waypoints import select, NAMED
+
+SCENES = ["plain", "rural", "urbansynth"]             # urbandlr when its new geometry arrives
+TRAJ = ["circle", "circle100", "lawn"]
+MAX_SOURCES = 5000
+OUT = ROOT / "results" / "scenes"
+OUT.mkdir(parents=True, exist_ok=True)
+EARTH = matplotlib.colors.LinearSegmentedColormap.from_list("earth", ["#d8cfa4", "#9c8a55", "#6e5c32"])  # terrain, low to high
+COLORS = {"ground": "#8fae6b", "paved": "#9a9a9a", "concrete": "#c9b9a6", "glass": "#7fb7e6"}
+STYLE = {"lawn": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "circle": dict(c="#e8590c", lw=1.4, ms=3.5),
+         "circle100": dict(c="#e8590c", lw=1.4, ms=3.5, ls="--"),
+         "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4)}
+"""),
+    ("md", "## Helpers"),
+    ("code", r"""
+def meshes(scene):
+    d = ROOT / "scenes" / scene / "meshes"
+    return {f.stem: read_ply(f) for f in sorted(d.glob("*.ply"))}
+
+
+def ground_fn(M):
+    v = np.vstack([V for k, (V, F) in M.items() if k.startswith("terrain")])
+    lin, near = LinearNDInterpolator(v[:, :2], v[:, 2]), NearestNDInterpolator(v[:, :2], v[:, 2])
+
+    def ground(xy):
+        g = lin(xy)
+        return np.where(np.isfinite(g), g, near(xy))
+    return ground
+
+
+def points(sc, ground):
+    '''Sources and waypoints in the scene frame, z absolute: the layout stores heights above the ground (sources: under
+    them; waypoints: under the first waypoint).'''
+    z = np.load(make(sc))
+    S, W = z["sources"].astype(float).copy(), z["waypoints"].astype(float).copy()
+    S[:, 2] = ground(S[:, :2]) + S[:, 2]
+    W[:, 2] = ground(W[:1, :2])[0] + W[:, 2]
+    sub = {k: z[k].astype(int) for k in NAMED if k in z.files}
+    return S, W, sub
+
+
+def subsample(S):
+    if len(S) <= MAX_SOURCES:
+        return S
+    return S[np.sort(np.random.default_rng(0).choice(len(S), MAX_SOURCES, replace=False))]
+
+
+def closed(name, W):
+    return np.r_[W, W[:1]] if name.startswith("circle") else W
+
+
+DATA = {}                                             # scene -> meshes, sources, {trajectory: waypoints}, {subset: idx}
+for scene in SCENES:
+    try:
+        for t in TRAJ:
+            make(f"{scene}_{t}")                      # scene and layouts, built if missing
+    except Exception as e:                            # e.g. raw data of the scene missing
+        print(f"{scene}: skipped ({e})")
+        continue
+    M = meshes(scene)
+    g = ground_fn(M)
+    Ws, subs = {}, {}
+    for t in TRAJ:
+        S, Ws[t], sub = points(f"{scene}_{t}", g)
+        subs.update({k: (t, v) for k, v in sub.items()})
+    DATA[scene] = (M, S, Ws, subs)
+    print(f"{scene}: {len(S)} sources, " + ", ".join(f"{t} {len(W)} wp at {W[0, 2]:.1f} m" for t, W in Ws.items())
+          + "".join(f", {k} {len(v)} wp of {t}" for k, (t, v) in subs.items()))
+"""),
+    ("md", "## 1. Top views"),
+    ("code", r"""
+fig, axes = plt.subplots(1, len(DATA), figsize=(6.4 * len(DATA), 6.2), squeeze=False)
+for ax, (scene, (M, S, Ws, subs)) in zip(axes[0], DATA.items()):
+    T = [(V, F) for k, (V, F) in M.items() if k.startswith("terrain")]
+    zt = np.concatenate([V[:, 2] for V, F in T])
+    for V, F in T:                                    # terrain: height above its lowest point, earth tones
+        tc = ax.tripcolor(V[:, 0], V[:, 1], F, V[:, 2] - zt.min(), cmap=EARTH, shading="gouraud",
+                          vmin=0, vmax=max(np.ptp(zt), 0.1))
+    plt.colorbar(tc, ax=ax, shrink=0.6, label="terrain height [m]")
+    for k, (V, F) in M.items():                       # buildings one colour, windows another
+        if not k.startswith("terrain"):
+            ax.tripcolor(V[:, 0], V[:, 1], F, facecolors=np.ones(len(F)), cmap=matplotlib.colors.ListedColormap(
+                ["#5aa9e6" if "glass" in k else "#8c8c8c"]), edgecolors="none")
+    s = subsample(S)
+    ax.scatter(s[:, 0], s[:, 1], s=0.3, c="#2f6b3a", alpha=0.4)
+    for t in ("lawn", "circle"):                      # circle100 has the same top view as circle
+        W, st = closed(t, Ws[t]), dict(STYLE[t])
+        ax.plot(W[:, 0], W[:, 1], "-o", color=st.pop("c"), label=f"{t} {len(Ws[t])} wp" + (" (also at 100 m)" if t == "circle" else ""), **st)
+    for k, (t, idx) in subs.items():
+        W, st = Ws[t][idx], dict(STYLE.get(k, dict(c="k", lw=2, ms=3)))
+        c = st.pop("c")
+        ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, label=f"{k} {len(idx)} wp (subset of {t})", **st)
+        ax.plot(*W[0, :2], "*", color=c, ms=14, zorder=6)
+    ax.plot(*Ws["lawn"][0, :2], "*", color=STYLE["lawn"]["c"], ms=12, zorder=6)
+    ax.set_aspect("equal"); ax.set_title(f"{scene}: {len(S)} sources", fontsize=11)
+    ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, fontsize=8, frameon=False)
+plt.tight_layout(); fig.savefig(OUT / "top_views.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+"""),
+    ("md", "## 2. 3D views"),
+    ("code", r"""
+def figure3d(scene):
+    M, S, Ws, subs = DATA[scene]
+    fig = go.Figure()
+    for k, (V, F) in M.items():
+        fig.add_trace(go.Mesh3d(x=V[:, 0], y=V[:, 1], z=V[:, 2], i=F[:, 0], j=F[:, 1], k=F[:, 2],
+                                color=next((c for n, c in COLORS.items() if n in k), "#b0b0b0"),
+                                opacity=0.55 if "glass" in k else 1.0, flatshading=True, name=k, showlegend=True,
+                                lighting=dict(ambient=0.55, diffuse=0.7), hoverinfo="skip"))
+    s = subsample(S)
+    fig.add_trace(go.Scatter3d(x=s[:, 0], y=s[:, 1], z=s[:, 2], mode="markers", name=f"sources ({len(s)} of {len(S)})",
+                               marker=dict(size=2, color=s[:, 2], colorscale="Viridis", showscale=False)))
+    for t, W in Ws.items():
+        W = closed(t, W)
+        fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"{t} ({len(Ws[t])})",
+                                   line=dict(color=STYLE[t]["c"], width=4, dash="dash" if t == "circle100" else "solid"),
+                                   marker=dict(size=2.5, color=STYLE[t]["c"])))
+    for k, (t, idx) in subs.items():
+        W = Ws[t][idx]
+        fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"{k} ({len(idx)})",
+                                   line=dict(color=STYLE.get(k, {}).get("c", "black"), width=7),
+                                   marker=dict(size=3, color=STYLE.get(k, {}).get("c", "black"))))
+    fig.update_layout(title=scene, height=750, margin=dict(l=0, r=0, t=40, b=0), legend=dict(itemsizing="constant"),
+                      scene=dict(aspectmode="data", xaxis_title="x [m]", yaxis_title="y [m]", zaxis_title="z [m]"))
+    fig.write_html(OUT / f"{scene}.html", include_plotlyjs="cdn")
+    print(f"saved {OUT / f'{scene}.html'}")
+    return fig
+
+
+for scene in DATA:
+    figure3d(scene).show()
+"""),
+    ("md", r"""
+## 3. Line of sight per trajectory
+Geometric LoS (`src/scene/nlos.py`), computed once and kept in `results/scenes/los_<scenario>.npz` (computed again
+when the layout is newer). *NLoS links*: share of source-waypoint pairs without a direct path. *< 4 LoS*: share of
+sources that see fewer than 4 waypoints, where MUSIC4 cannot triangulate with LoS angles only. Whether the NLoS links
+are audible (above eta) is known only after the receiver.
+"""),
+    ("code", r"""
+from src.scene.nlos import los as los_geometric
+
+
+def los_of(sc):
+    f, lay = OUT / f"los_{sc}.npz", make(sc)
+    if f.exists() and f.stat().st_mtime > Path(lay).stat().st_mtime:
+        return np.load(f)["los"]
+    L = los_geometric(sc)
+    np.savez(f, los=L, waypoints=np.load(lay)["waypoints"])
+    return L
+
+
+LOS, rows = {}, []
+for scene, (M, S, Ws, subs) in DATA.items():
+    for t in TRAJ:
+        sc = f"{scene}_{t}"
+        LOS[sc] = L = los_of(sc)
+        sets = {"all": np.arange(L.shape[1])}
+        if t.startswith("circle"):
+            sets["half_right"] = select(Ws[t], "half_right")
+        sets.update({k: idx for k, (tt, idx) in subs.items() if tt == t})
+        for k, idx in sets.items():
+            l = L[:, idx]
+            n = l.sum(1)
+            rows.append(dict(scene=scene, trajectory=t, subset=k, W=len(idx), **{
+                "NLoS links %": 100 * (1 - l.mean()), "sources without LoS %": 100 * (n == 0).mean(),
+                "sources with < 4 LoS %": 100 * (n < 4).mean()}))
+TAB = pd.DataFrame(rows)
+TAB.to_csv(OUT / "los_table.csv", index=False)
+display(TAB.style.format(precision=1).hide(axis="index"))
+"""),
+    ("md", r"""
+## 4. LoS maps
+Top: every waypoint coloured by the share of sources it sees in LoS. Bottom: every source coloured by the number of
+waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks LoS angles), for the trajectory or
+subset in `MAP`.
+"""),
+    ("code", r"""
+MAP = {"plain": ("lawn", "all"), "rural": ("lawn", "lshape"), "urbansynth": ("lawn", "street")}
+CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
+
+fig, axes = plt.subplots(2, len(DATA), figsize=(6.4 * len(DATA), 11), squeeze=False)
+for j, (scene, (M, S, Ws, subs)) in enumerate(DATA.items()):
+    t, k = MAP.get(scene, ("lawn", "all"))
+    L = LOS[f"{scene}_{t}"]
+    idx = np.arange(L.shape[1]) if k == "all" else subs[k][1]
+    W, l = Ws[t][idx], L[:, idx]
+    for r in range(2):
+        ax = axes[r, j]
+        for name, (V, F) in M.items():
+            if not name.startswith("terrain"):
+                ax.tripcolor(V[:, 0], V[:, 1], F, facecolors=np.ones(len(F)), cmap=matplotlib.colors.ListedColormap(
+                    ["#5aa9e6" if "glass" in name else "#8c8c8c"]), edgecolors="none")
+        ax.set_aspect("equal"); ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
+    a = axes[0, j]
+    a.scatter(S[:, 0], S[:, 1], s=0.2, c="0.85")
+    a.plot(W[:, 0], W[:, 1], "-", c="0.5", lw=0.6)
+    sc_ = a.scatter(W[:, 0], W[:, 1], c=100 * l.mean(0), cmap="viridis", vmin=0, vmax=100, s=40, zorder=5, edgecolors="k", linewidths=0.3)
+    plt.colorbar(sc_, ax=a, shrink=0.6, label="sources in LoS [%]")
+    a.set_title(f"{scene}_{t} ({k}, {len(idx)} wp): LoS per waypoint", fontsize=10)
+    a = axes[1, j]
+    n = np.minimum(l.sum(1), 4)
+    sc_ = a.scatter(S[:, 0], S[:, 1], c=n, cmap=CMAP4, vmin=-0.5, vmax=4.5, s=1.5)
+    a.plot(W[:, 0], W[:, 1], "-o", c="k", lw=0.8, ms=2)
+    cb = plt.colorbar(sc_, ax=a, shrink=0.6, ticks=range(5), label="LoS waypoints per source")
+    cb.ax.set_yticklabels(["0", "1", "2", "3", ">= 4"])
+    a.set_title(f"{scene}_{t} ({k}): {100 * (l.sum(1) < 4).mean():.1f}% of sources with < 4 LoS", fontsize=10)
+plt.tight_layout(); fig.savefig(OUT / "los_maps.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+"""),
+]
+
+nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={}, source=t.strip("\n"),
+                     **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
+      "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                   "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
+Path(__file__).resolve().parents[1].joinpath("00_scenes.ipynb").write_text(json.dumps(nb, indent=1))
