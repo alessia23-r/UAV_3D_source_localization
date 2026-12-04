@@ -20,9 +20,10 @@ Subsets of the serpentine need no new ray tracing (`src/common/waypoints.py`): `
 named subsets of the layout: `street` (waypoints that never fly over a building), `lshape` (two sides of the rural
 ring, more NLoS) and `square` (urbansynth, the streets around the four central blocks).
 
-1. **Top views** of every scene with all its trajectories.
-2. **3D views** (plotly): rotate with the mouse, zoom with the wheel, click the legend to hide a layer; saved as
-   standalone HTML.
+1. **Top views**, one figure per trajectory or subset (`top_<name>.png`), every scene that has it side by side; the
+   first waypoint is the star.
+2. **3D views** (plotly) with the serpentine at 20 m only: rotate with the mouse, zoom with the wheel, click the legend
+   to hide a layer; saved as standalone HTML.
 3. **Line of sight**: geometric LoS of every link (`src/scene/nlos.py`, a ray test on the scene, 99.99-100% agreement
    with the ray tracing on the circles): share of NLoS links and of sources with fewer than 4 LoS waypoints (MUSIC4
    needs 4), per trajectory and subset.
@@ -117,10 +118,14 @@ for scene in SCENES:
     print(f"{scene}: {len(S)} sources, " + ", ".join(f"{t} {len(W)} wp at {W[0, 2]:.1f} m" for t, W in Ws.items())
           + "".join(f", {k} {len(v)} wp of {t}" for k, (t, v) in subs.items()))
 """),
-    ("md", "## 1. Top views"),
+    ("md", r"""
+## 1. Top views
+One figure per trajectory or subset: terrain height (earth tones), buildings (grey), windows (blue), sources (green),
+waypoints in flight order. `circle100` has the same top view as `circle` (only the height changes).
+"""),
     ("code", r"""
-fig, axes = plt.subplots(1, len(DATA), figsize=(6.4 * len(DATA), 6.2), squeeze=False)
-for ax, (scene, (M, S, Ws, subs)) in zip(axes[0], DATA.items()):
+def background(ax, scene):
+    M, S, Ws, subs = DATA[scene]
     T = [(V, F) for k, (V, F) in M.items() if k.startswith("terrain")]
     zt = np.concatenate([V[:, 2] for V, F in T])
     for V, F in T:                                    # terrain: height above its lowest point, earth tones
@@ -133,19 +138,35 @@ for ax, (scene, (M, S, Ws, subs)) in zip(axes[0], DATA.items()):
                 ["#5aa9e6" if "glass" in k else "#8c8c8c"]), edgecolors="none")
     s = subsample(S)
     ax.scatter(s[:, 0], s[:, 1], s=0.3, c="#2f6b3a", alpha=0.4)
-    for t in ("lawn", "circle"):                      # circle100 has the same top view as circle
-        W, st = closed(t, Ws[t]), dict(STYLE[t])
-        ax.plot(W[:, 0], W[:, 1], "-o", color=st.pop("c"), label=f"{t} {len(Ws[t])} wp" + (" (also at 100 m)" if t == "circle" else ""), **st)
-    for k, (t, idx) in sorted(subs.items(), key=lambda kv: -STYLE.get(kv[0], {}).get("lw", 2)):   # thick first
-        W, st = Ws[t][idx], dict(STYLE.get(k, dict(c="k", lw=2, ms=3)))
-        c = st.pop("c")
-        ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, label=f"{k} {len(idx)} wp (subset of {t})", **st)
-        ax.plot(*W[0, :2], "*", color=c, ms=14, zorder=6)
-    ax.plot(*Ws["lawn"][0, :2], "*", color=STYLE["lawn"]["c"], ms=12, zorder=6)
-    ax.set_aspect("equal"); ax.set_title(f"{scene}: {len(S)} sources", fontsize=11)
-    ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, fontsize=8, frameon=False)
-plt.tight_layout(); fig.savefig(OUT / "top_views.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+    ax.set_aspect("equal"); ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
+
+
+def waypoints_of(scene, name):                        # (trajectory, waypoints in flight order), None if missing
+    M, S, Ws, subs = DATA[scene]
+    if name in Ws:
+        return name, closed(name, Ws[name])
+    if name in subs:
+        t, idx = subs[name]
+        return t, Ws[t][idx]
+    return None
+
+
+for name in ["lawn", "circle", "street", "lshape", "square"]:
+    scenes = [sc for sc in DATA if waypoints_of(sc, name) is not None]
+    if not scenes:
+        continue
+    fig, axes = plt.subplots(1, len(scenes), figsize=(6.2 * len(scenes), 5.4), squeeze=False)
+    st = dict(STYLE[name]); c = st.pop("c"); st.pop("alpha", None); st.pop("ls", None)
+    for ax, scene in zip(axes[0], scenes):
+        t, W = waypoints_of(scene, name)
+        background(ax, scene)
+        ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, **dict(st, lw=max(st["lw"], 1.5), ms=max(st["ms"], 3)))
+        ax.plot(*W[0, :2], "*", color=c, ms=16, zorder=6, markeredgecolor="k")
+        n = len(np.unique(W[:, :2], axis=0))
+        what = f"subset of {t}" if t != name else ("also at 100 m" if name == "circle" else "20 m")
+        ax.set_title(f"{scene}: {name}, {n} waypoints ({what})", fontsize=10)
+    fig.suptitle(name, x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"top_{name}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """),
     ("md", "## 2. 3D views"),
     ("code", r"""
@@ -160,16 +181,9 @@ def figure3d(scene):
     s = subsample(S)
     fig.add_trace(go.Scatter3d(x=s[:, 0], y=s[:, 1], z=s[:, 2], mode="markers", name=f"sources ({len(s)} of {len(S)})",
                                marker=dict(size=2, color=s[:, 2], colorscale="Viridis", showscale=False)))
-    for t, W in Ws.items():
-        W = closed(t, W)
-        fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"{t} ({len(Ws[t])})",
-                                   line=dict(color=STYLE[t]["c"], width=4, dash="dash" if t == "circle100" else "solid"),
-                                   marker=dict(size=2.5, color=STYLE[t]["c"])))
-    for k, (t, idx) in subs.items():
-        W = Ws[t][idx]
-        fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"{k} ({len(idx)})",
-                                   line=dict(color=STYLE.get(k, {}).get("c", "black"), width=7),
-                                   marker=dict(size=3, color=STYLE.get(k, {}).get("c", "black"))))
+    W = Ws["lawn"]                                    # only the serpentine at 20 m: the others are in the top views
+    fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"lawn at 20 m ({len(W)})",
+                               line=dict(color=STYLE["lawn"]["c"], width=4), marker=dict(size=2.5, color=STYLE["lawn"]["c"])))
     fig.update_layout(title=scene, height=750, margin=dict(l=0, r=0, t=40, b=0), legend=dict(itemsizing="constant"),
                       scene=dict(aspectmode="data", xaxis_title="x [m]", yaxis_title="y [m]", zaxis_title="z [m]"))
     fig.write_html(OUT / f"{scene}.html", include_plotlyjs="cdn")
