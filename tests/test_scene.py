@@ -26,6 +26,21 @@ def test_lawn_and_circle():
     assert len(c) == 21 and np.allclose(np.linalg.norm(c[:, :2] - 50, axis=1), 100 / 3)
 
 
+def test_lawn_subsets():
+    from src.common.waypoints import select
+    w = T.lawn(square(), alt=20.0, line=10.0, wp=5.0)
+    assert len(w) == 231 and np.array_equal(select(w, "lawn10x5"), np.arange(231))
+    from src.scene.layout import on_route
+    k = on_route(w, [[0, 30], [100, 30], [100, 60], [0, 60]])               # street: lawn waypoints along a route
+    assert len(k) == 21 + 2 + 21 and np.linalg.norm(np.diff(w[k, :2], axis=0), axis=1).max() <= 10 + 1e-9
+    for s, n, step in (("lawn20x10", 66, 20), ("lawn20x20", 36, 20)):
+        k = select(w, s)
+        d = np.linalg.norm(np.diff(w[k, :2], axis=0), axis=1)
+        assert len(k) == n and d.max() <= step + 1e-9                  # continuous: no jump at the line change
+    with pytest.raises(ValueError):
+        select(w, "lawn7")
+
+
 @pytest.mark.parametrize("name", list(REF))
 def test_layout_as_reference(name):
     if name in NEEDS and not NEEDS[name].exists():
@@ -37,7 +52,7 @@ def test_layout_as_reference(name):
 
 
 def test_names():
-    assert split("rural_lawnhalf") == ("rural", "lawnhalf")
+    assert split("rural_lawn") == ("rural", "lawn") and split("plain_circle100") == ("plain", "circle100")
     with pytest.raises(ValueError):
         split("rural_nothing")
 

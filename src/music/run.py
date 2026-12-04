@@ -25,7 +25,7 @@ from src.common.config import NOISE_FIGURE_DB
 from src.common.split import split_sources
 from src.music.music import estimate_aoa
 from src.music.triangulate import localize
-from src.common.waypoints import WAYPOINTS, select
+from src.common.waypoints import check, select
 from src.receiver.make_received import out_path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,7 +43,7 @@ def init(scenario, nf, which="all"):
     q = np.zeros((W, 3))
     q[widx] = z["drone_pos"]
     on = np.zeros(W, bool)
-    on[select(q, which)] = True                          # waypoints switched on
+    on[select(q, which, scenario)] = True                          # waypoints switched on
     G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W, on=on)
 
 
@@ -76,7 +76,7 @@ def main():
     ap.add_argument("--nf", type=float, default=NOISE_FIGURE_DB)
     ap.add_argument("--set", default="test", choices=["test", "val"])
     ap.add_argument("--n", type=int, default=None, help="only the first n sources (quick test)")
-    ap.add_argument("--waypoints", default="all", choices=WAYPOINTS)
+    ap.add_argument("--waypoints", default="all", type=check)
     a = ap.parse_args()
 
     init(a.scenario, a.nf, a.waypoints)

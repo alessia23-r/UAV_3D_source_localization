@@ -219,7 +219,7 @@ for sc in SCEN:
     except FileNotFoundError as ex:
         print(f"{sc}: {ex.filename} missing, skipped")
         continue
-    keep = select(rec["q"], WP)                     # waypoints switched on (all, or a subset)
+    keep = select(rec["q"], WP, sc)                   # waypoints switched on (all, or a subset)
     rec, los = subset_rec(rec, keep), los[:, keep]
     REC[sc], LOS[sc] = rec, los
     GRP[sc] = source_groups(sc, "val", rec=rec, los=los)
