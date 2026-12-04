@@ -5,10 +5,13 @@ lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same rec
 rule and same split (src/common/split.py) as channel charting.
 
 Run from the repo root:
-    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right]
+    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right] [--el-up]
 With --waypoints (src/common/waypoints.py) only those waypoints are used; if the run with every waypoint is already
-there its angles are reused and only the positions are computed again (seconds).
-Output: results/music/<scenario>[_F<nf>]_<set>[_<waypoints>].npz with
+there its angles are reused and only the positions are computed again (seconds). With --el-up the elevation is searched
+also above the drone (-90 to +90 degrees instead of -90 to 0): with the planar array a direction and its mirror image
+in the array plane give the same steering vector, so the sign of the elevation is not observable and the peak may fall
+on either image; output with the suffix _elup (flights below some sources, e.g. urbansynth_square5).
+Output: results/music/<scenario>[_F<nf>][_elup]_<set>[_<waypoints>].npz with
     ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
 """
 import os
@@ -32,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 G = {}
 
 
-def init(scenario, nf, which="all"):
+def init(scenario, nf, which="all", el_up=False):
     z = np.load(out_path(scenario, 1, nf_db=nf))
     sidx, widx = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = sidx.max() + 1, widx.max() + 1
@@ -44,7 +47,8 @@ def init(scenario, nf, which="all"):
     q[widx] = z["drone_pos"]
     on = np.zeros(W, bool)
     on[select(q, which, scenario)] = True                          # waypoints switched on
-    G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W, on=on)
+    G.update(R=z["R"], snr=z["snr_db"], usable=z["usable"], eta=float(z["eta_db"]), row=row, pos=pos, q=q, W=W, on=on,
+             el_range=(-90.0, 90.0) if el_up else (-90.0, 0.0))
 
 
 def snr_row(s):
@@ -64,7 +68,7 @@ def one(s):
     use, sn = snr_row(s)
     phi, th = np.full(G["W"], np.nan), np.full(G["W"], np.nan)
     for w in np.flatnonzero(use):
-        phi[w], th[w], _ = estimate_aoa(G["R"][rows[w]].astype(complex))
+        phi[w], th[w], _ = estimate_aoa(G["R"][rows[w]].astype(complex), el_range=G["el_range"])
     p, _ = localize(G["q"], phi, th, sn, G["eta"])
     return s, phi, th, (np.full(3, np.nan) if p is None else np.asarray(p, float))
 
@@ -77,11 +81,12 @@ def main():
     ap.add_argument("--set", default="test", choices=["test", "val"])
     ap.add_argument("--n", type=int, default=None, help="only the first n sources (quick test)")
     ap.add_argument("--waypoints", default="all", type=check)
+    ap.add_argument("--el-up", action="store_true", help="search the elevation also above the drone")
     a = ap.parse_args()
 
-    init(a.scenario, a.nf, a.waypoints)
+    init(a.scenario, a.nf, a.waypoints, a.el_up)
     out = ROOT / "results" / "music"
-    tag = "" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}"
+    tag = ("" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}") + ("_elup" if a.el_up else "")
     base = out / f"{a.scenario}{tag}_{a.set}{'_n' + str(a.n) if a.n else ''}.npz"
     f = base.with_name(base.stem + ("" if a.waypoints == "all" else f"_{a.waypoints}") + ".npz")
     if a.waypoints != "all" and base.exists():           # angles of the run with every waypoint, positions again
@@ -105,7 +110,7 @@ def main():
     est, phi, th = np.full((n, 3), np.nan), np.full((n, W), np.nan), np.full((n, W), np.nan)
     loc = {s: i for i, s in enumerate(ids)}
     t0 = time.time()
-    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf, a.waypoints)) as pool:
+    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf, a.waypoints, a.el_up)) as pool:
         for k, (s, ph, t, p) in enumerate(pool.imap_unordered(one, ids, chunksize=8), 1):
             i = loc[s]
             phi[i], th[i], est[i] = ph, t, p
