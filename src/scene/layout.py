@@ -9,7 +9,8 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
                                           ...): indices of its waypoints, in flight order
 A trajectory may override its parameters for one scene (per_scene). A named subset (subsets) is given per scene as
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
-ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards); a subset waypoint closer than margin to a
+ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
+"sides": "NE" only those sides of the ring, contiguous, e.g. an L); a subset waypoint closer than margin to a
 building stops the build. Waypoints over no ground are dropped when the scene has an irregular outline
 (builder.outline(), urbandlr): the drone flies only over the delivered terrain. Every file is written once and loaded
 afterwards (--force to rebuild). The scene itself is built first if missing.
@@ -66,8 +67,9 @@ def on_route(W, route, tol=0.5):
     return np.array(out, int)
 
 
-def around(W, fp, margin, k=0):
-    """Route on the lawn grid: the lawn lines and columns outside the footprint grown by margin, k lines further out."""
+def around(W, fp, margin, k=0, sides="SENW"):
+    """Route on the lawn grid: the lawn lines and columns outside the footprint grown by margin, k lines further out;
+    only the given sides of the ring (S, E, N, W, contiguous along the ring), all four: the closed ring."""
     x0, y0, x1, y1 = fp.buffer(margin).bounds
     xs, ys = np.unique(W[:, 0].round(3)), np.unique(W[:, 1].round(3))
     lo = lambda v, t: v[v < t][::-1][k]
@@ -76,7 +78,14 @@ def around(W, fp, margin, k=0):
         a, b, c, d = lo(xs, x0), hi(xs, x1), lo(ys, y0), hi(ys, y1)
     except IndexError:
         raise ValueError(f"around {k}: not enough lawn lines outside the buildings on every side")
-    return [[a, c], [b, c], [b, d], [a, d], [a, c]]
+    ring = "SENW"                                             # S: (a,c) -> (b,c), E: -> (b,d), N: -> (a,d), W: -> (a,c)
+    corner = [[a, c], [b, c], [b, d], [a, d]]
+    if sorted(sides) == sorted(ring):
+        return corner + [corner[0]]
+    for r in range(4):                                        # the rotation where the sides come first, contiguous
+        if set((ring[r:] + ring[:r])[:len(sides)]) == set(sides):
+            return [corner[(r + i) % 4] for i in range(len(sides) + 1)]
+    raise ValueError(f"around sides {sides!r}: not contiguous along the ring S, E, N, W")
 
 
 def subsets(W, B, scene, traj):
@@ -89,7 +98,7 @@ def route_subset(W, B, scene, traj, name, st):
     """Indices of the waypoints on the route of the subset (checked against the buildings)."""
     fp = B.footprint()
     r = st[scene]
-    route = around(W, fp, st["margin"], r["around"]) if isinstance(r, dict) else r
+    route = around(W, fp, st["margin"], r["around"], r.get("sides", "SENW")) if isinstance(r, dict) else r
     idx = on_route(W, route)
     from shapely.geometry import Point
     d = np.array([fp.distance(Point(x, y)) for x, y in W[idx, :2]])
