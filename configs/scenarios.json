@@ -1,5 +1,6 @@
 {
   "_what": "scenario = scene + trajectory, named <scene>_<trajectory> (e.g. plain_circle). Every scene has one set of sources (density per m2 of free ground), shared by all its trajectories, so trajectories are compared on the same sources.",
+  "_trajectories": "circle: orbit at 20 m, a waypoint every 10 m of arc. circle100: the same orbit at 100 m. lawn: serpentine at 20 m (lines every 10 m, a waypoint every 10 m). Subsets of a serpentine (src/common/waypoints.py) need no new ray tracing: lawn<L>x<S> (coarser grid) and the named subsets (subsets), routes of lawn waypoints that never fly over a building, in flight order: per scene a list of route vertices on the lawn grid, or around k (the ring of lawn lines just outside the buildings grown by margin, moved k lines outwards). More named subsets can be added next to street. per_scene overrides the parameters for one scene.",
   "scenes": {
     "plain":      {"builder": "build_plain",      "solver": "terrain",   "density": 1.0, "what": "real terrain, 100 x 100 m window of the DLR site (DGM1 + ATKIS), no buildings"},
     "rural":      {"builder": "build_rural",      "solver": "buildings", "density": 1.0, "what": "the DLR building and its terrain (Fusion OBJ)"},
@@ -12,10 +13,11 @@
                   "diffraction": true, "edge_diffraction": false, "diffraction_lit_region": false}
   },
   "trajectories": {
-    "circle":    {"kind": "circle", "alt": 20.0, "wp": 10.0, "radius": 0.3333333333333333},
-    "lawn":      {"kind": "lawn", "alt": 20.0, "line": 20.0, "wp": 10.0},
-    "lawnhalf":  {"kind": "lawn", "alt": 20.0, "line": 20.0, "wp": 10.0, "part": 0.5},
-    "lawn100":   {"kind": "lawn", "alt": 100.0, "line": 20.0, "wp": 10.0},
-    "circle5":   {"kind": "circle", "alt": 20.0, "wp": 5.0, "radius": 0.3333333333333333}
+    "circle":    {"kind": "circle", "alt": 20.0,  "wp": 10.0, "radius": 0.3333333333333333},
+    "circle100": {"kind": "circle", "alt": 100.0, "wp": 10.0, "radius": 0.3333333333333333},
+    "lawn":      {"kind": "lawn",   "alt": 20.0,  "line": 10.0, "wp": 10.0, "per_scene": {},
+                  "subsets": {"street": {"margin": 3.0,
+                                         "rural": {"around": 1},
+                                         "urbansynth": [[0, 30], [120, 30], [120, 60], [0, 60], [0, 90], [120, 90]]}}}
   }
 }

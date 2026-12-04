@@ -194,7 +194,7 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     if cfg["eval_set"] == "test":                             # final model: train + val (80%)
         split = dict(split, train=split["trainval"])
     wp = cfg.get("waypoints", "all")
-    keep = select(rec["q"], wp)                               # switched off waypoints: their rows are removed
+    keep = select(rec["q"], wp, scenario)                             # switched off waypoints: their rows are removed
     mask = rec["mask"][:, keep]
     log(f"waypoints {wp}: {len(keep)} of {rec['W']}")
     Z, net, info = fit(cfg, X, mask, rec["pos"], split, log, keep=keep)

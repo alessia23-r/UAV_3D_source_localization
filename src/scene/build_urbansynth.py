@@ -66,6 +66,13 @@ def area():
     return dict(o=np.zeros(2), u=np.array([1.0, 0.0]), v=np.array([0.0, 1.0]), Lu=AREA, Lv=AREA)
 
 
+def footprint():
+    """Ground footprint of the blocks, shapely geometry."""
+    from shapely.geometry import box as rect
+    from shapely.ops import unary_union
+    return unary_union([rect(x0, y0, x1, y1) for x0, y0, x1, y1, _ in blocks()])
+
+
 def sources(density):
     R = blocks()
     n = int(round(density * (AREA * AREA - NB * NB * (BLOCK + 2 * MARGIN) ** 2)))

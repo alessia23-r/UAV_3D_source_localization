@@ -5,10 +5,14 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
     scenes/<scene>/sources.npz            xy (n, 2), heights (n,), density
     scenes/<scene>/layouts/<traj>.npz     sources (n, 3: x, y, height above ground), heights, waypoints (W, 3: x, y,
                                           height above the ground under the first waypoint), the format read by
-                                          src/dataset/generate.py
-Waypoints over no ground are dropped when the scene has an irregular outline (builder.outline(), urbandlr):
-the drone flies only over the delivered terrain. Every file is written once and loaded afterwards (--force to rebuild).
-The scene itself is built first if missing.
+                                          src/dataset/generate.py; one key per named subset of the trajectory (street,
+                                          ...): indices of its waypoints, in flight order
+A trajectory may override its parameters for one scene (per_scene). A named subset (subsets) is given per scene as
+route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
+ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards); a subset waypoint closer than margin to a
+building stops the build. Waypoints over no ground are dropped when the scene has an irregular outline
+(builder.outline(), urbandlr): the drone flies only over the delivered terrain. Every file is written once and loaded
+afterwards (--force to rebuild). The scene itself is built first if missing.
 
     python -m src.scene.layout plain_circle [--force]
 """
@@ -37,6 +41,65 @@ def builder(scene):
     return importlib.import_module(f"src.scene.{CONFIG['scenes'][scene]['builder']}")
 
 
+def params(scene, traj):
+    """Parameters of the trajectory for this scene (per_scene overrides), without the named subsets."""
+    p = dict(CONFIG["trajectories"][traj])
+    p.update(p.pop("per_scene", {}).get(scene, {}))
+    p.pop("subsets", None)
+    return p
+
+
+def on_route(W, route, tol=0.5):
+    """Indices of the waypoints lying on the polyline route, in route order (a closed route is not repeated)."""
+    R, P, out = np.asarray(route, float), W[:, :2], []
+    for a, b in zip(R[:-1], R[1:]):
+        ab = b - a
+        t = (P - a) @ ab / (ab @ ab)
+        d = np.linalg.norm(P - (a + np.clip(t, 0, 1)[:, None] * ab), axis=1)
+        e = tol / np.sqrt(ab @ ab)
+        i = np.flatnonzero((d < tol) & (t > -e) & (t < 1 + e))
+        for k in i[np.argsort(t[i])]:
+            if not out or out[-1] != k:
+                out.append(int(k))
+    if len(out) > 1 and out[-1] == out[0]:
+        out.pop()
+    return np.array(out, int)
+
+
+def around(W, fp, margin, k=0):
+    """Route on the lawn grid: the lawn lines and columns outside the footprint grown by margin, k lines further out."""
+    x0, y0, x1, y1 = fp.buffer(margin).bounds
+    xs, ys = np.unique(W[:, 0].round(3)), np.unique(W[:, 1].round(3))
+    lo = lambda v, t: v[v < t][::-1][k]
+    hi = lambda v, t: v[v > t][k]
+    try:
+        a, b, c, d = lo(xs, x0), hi(xs, x1), lo(ys, y0), hi(ys, y1)
+    except IndexError:
+        raise ValueError(f"around {k}: not enough lawn lines outside the buildings on every side")
+    return [[a, c], [b, c], [b, d], [a, d], [a, c]]
+
+
+def subsets(W, B, scene, traj):
+    """{name: indices} of the named subsets of the trajectory for this scene."""
+    return {k: route_subset(W, B, scene, traj, k, st)
+            for k, st in CONFIG["trajectories"][traj].get("subsets", {}).items() if scene in st}
+
+
+def route_subset(W, B, scene, traj, name, st):
+    """Indices of the waypoints on the route of the subset (checked against the buildings)."""
+    fp = B.footprint()
+    r = st[scene]
+    route = around(W, fp, st["margin"], r["around"]) if isinstance(r, dict) else r
+    idx = on_route(W, route)
+    from shapely.geometry import Point
+    d = np.array([fp.distance(Point(x, y)) for x, y in W[idx, :2]])
+    if len(idx) < 2 or d.min() < st["margin"]:
+        raise ValueError(f"{scene}_{traj}: {name} with {len(idx)} waypoints, {d.min():.1f} m from a building "
+                         f"(margin {st['margin']:g} m)")
+    print(f"{scene}_{traj}: subset {name} {len(idx)} of {len(W)} waypoints, at least {d.min():.1f} m from the buildings")
+    return idx
+
+
 def scene_sources(scene, force=False):
     f = ROOT / "scenes" / scene / "sources.npz"
     dens = CONFIG["scenes"][scene]["density"]
@@ -58,7 +121,7 @@ def make(name, force=False):
     B = builder(scene)
     B.build()
     xy, h = scene_sources(scene, force)
-    p = dict(CONFIG["trajectories"][traj])
+    p = params(scene, traj)
     W = waypoints(B.area(), p.pop("kind"), **p)
     if hasattr(B, "outline"):                                 # irregular terrain: only waypoints over the ground
         from shapely.geometry import Point
@@ -68,8 +131,9 @@ def make(name, force=False):
         if not all(keep):
             print(f"{name}: {len(W) - sum(keep)} of {len(W)} waypoints over no ground dropped")
         W = W[keep]
+    extra = subsets(W, B, scene, traj)
     f.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(f, sources=np.c_[xy, h], heights=h, waypoints=W)
+    np.savez(f, sources=np.c_[xy, h], heights=h, waypoints=W, **extra)
     print(f"{name}: {len(xy)} sources, {len(W)} waypoints at {W[0, 2]:g} m -> {f}")
     return f
 

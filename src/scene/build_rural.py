@@ -560,19 +560,24 @@ def area():
     return dict(o=a0 * u + b0 * v, u=u, v=v, Lu=a1 - a0, Lv=b1 - b0)
 
 
-def sources(density):
-    from shapely.geometry import Point, Polygon
+def footprint():
+    """Ground footprint of the building (walls, roofs and windows seen from above), shapely geometry."""
+    from shapely.geometry import Polygon
     from shapely.ops import unary_union
-    from shapely.prepared import prep
-    Vt, _ = read_ply(OUT / "meshes" / "terrain_ground.ply")
     Vb, Fb = read_ply(OUT / "meshes" / "buildings_concrete.ply")
     Vw, Fw = read_ply(OUT / "meshes" / "windows_glass.ply")
-    terrain = _rectangle(Vt[:, :2])[4]
     tri = np.vstack([Vb[Fb], Vw[Fw]])[:, :, :2]
     cr = np.abs((tri[:, 1, 0] - tri[:, 0, 0]) * (tri[:, 2, 1] - tri[:, 0, 1])
                 - (tri[:, 1, 1] - tri[:, 0, 1]) * (tri[:, 2, 0] - tri[:, 0, 0]))
-    footprint = unary_union([Polygon(t) for t in tri[cr > 1e-6]]).buffer(0)
-    free = terrain.buffer(-EDGE_MARGIN).difference(footprint.buffer(BUILDING_MARGIN))
+    return unary_union([Polygon(t) for t in tri[cr > 1e-6]]).buffer(0)
+
+
+def sources(density):
+    from shapely.geometry import Point
+    from shapely.prepared import prep
+    Vt, _ = read_ply(OUT / "meshes" / "terrain_ground.ply")
+    terrain = _rectangle(Vt[:, :2])[4]
+    free = terrain.buffer(-EDGE_MARGIN).difference(footprint().buffer(BUILDING_MARGIN))
     n = int(round(density * free.area))
     rng = np.random.default_rng(SOURCE_SEED)
     pf = prep(free)
