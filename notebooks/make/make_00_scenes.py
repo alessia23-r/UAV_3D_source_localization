@@ -17,8 +17,8 @@ Trajectories, all planar (height measured from the ground under the first waypoi
 - `lawn`: serpentine at 20 m on a 10 x 10 m grid.
 
 Subsets of the serpentine need no new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` (coarser grid) and the
-named subsets of the layout, `street` (waypoints that never fly over a building) and `lshape` (two sides of the rural
-ring, more NLoS).
+named subsets of the layout: `street` (waypoints that never fly over a building), `lshape` (two sides of the rural
+ring, more NLoS) and `square` (urbansynth, the streets around the four central blocks).
 
 1. **Top views** of every scene with all its trajectories.
 2. **3D views** (plotly): rotate with the mouse, zoom with the wheel, click the legend to hide a layer; saved as
@@ -58,7 +58,8 @@ EARTH = matplotlib.colors.LinearSegmentedColormap.from_list("earth", ["#d8cfa4",
 COLORS = {"ground": "#8fae6b", "paved": "#9a9a9a", "concrete": "#c9b9a6", "glass": "#7fb7e6"}
 STYLE = {"lawn": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "circle": dict(c="#e8590c", lw=1.4, ms=3.5),
          "circle100": dict(c="#e8590c", lw=1.4, ms=3.5, ls="--"),
-         "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4)}
+         "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4),
+         "square": dict(c="#d62728", lw=2, ms=4)}
 """),
     ("md", "## Helpers"),
     ("code", r"""
@@ -135,7 +136,7 @@ for ax, (scene, (M, S, Ws, subs)) in zip(axes[0], DATA.items()):
     for t in ("lawn", "circle"):                      # circle100 has the same top view as circle
         W, st = closed(t, Ws[t]), dict(STYLE[t])
         ax.plot(W[:, 0], W[:, 1], "-o", color=st.pop("c"), label=f"{t} {len(Ws[t])} wp" + (" (also at 100 m)" if t == "circle" else ""), **st)
-    for k, (t, idx) in subs.items():
+    for k, (t, idx) in sorted(subs.items(), key=lambda kv: -STYLE.get(kv[0], {}).get("lw", 2)):   # thick first
         W, st = Ws[t][idx], dict(STYLE.get(k, dict(c="k", lw=2, ms=3)))
         c = st.pop("c")
         ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, label=f"{k} {len(idx)} wp (subset of {t})", **st)
@@ -221,16 +222,18 @@ display(TAB.style.format(precision=1).hide(axis="index"))
     ("md", r"""
 ## 4. LoS maps
 Top: every waypoint coloured by the share of sources it sees in LoS. Bottom: every source coloured by the number of
-waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks LoS angles), for the trajectory or
-subset in `MAP`.
+waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks LoS angles), one column per
+(scene, trajectory, subset) in `MAP`.
 """),
     ("code", r"""
-MAP = {"plain": ("lawn", "all"), "rural": ("lawn", "lshape"), "urbansynth": ("lawn", "street")}
+MAP = [("plain", "lawn", "all"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
+       ("urbansynth", "lawn", "street"), ("urbansynth", "lawn", "square")]
+MAP = [m for m in MAP if m[0] in DATA]
 CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
 
-fig, axes = plt.subplots(2, len(DATA), figsize=(6.4 * len(DATA), 11), squeeze=False)
-for j, (scene, (M, S, Ws, subs)) in enumerate(DATA.items()):
-    t, k = MAP.get(scene, ("lawn", "all"))
+fig, axes = plt.subplots(2, len(MAP), figsize=(5.6 * len(MAP), 10), squeeze=False)
+for j, (scene, t, k) in enumerate(MAP):
+    M, S, Ws, subs = DATA[scene]
     L = LOS[f"{scene}_{t}"]
     idx = np.arange(L.shape[1]) if k == "all" else subs[k][1]
     W, l = Ws[t][idx], L[:, idx]
