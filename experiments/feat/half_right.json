@@ -3,8 +3,7 @@
   "pipeline": "feat",
   "scenarios": [
     "plain_circle",
-    "rural_circle",
-    "urbansynth_circle"
+    "rural_circle"
   ],
   "seeds": [
     0

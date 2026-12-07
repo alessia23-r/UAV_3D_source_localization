@@ -6,7 +6,7 @@ Everything is rebuilt from the raw data with `./run_all.sh <scenario> [...] [-- 
 skipped when its output is already there.
 
 ## Scenarios
-A scenario is a scene plus a drone trajectory, `<scene>_<trajectory>` (e.g. `plain_circle`, `rural_lawnhalf`), listed
+A scenario is a scene plus a drone trajectory, `<scene>_<trajectory>` (e.g. `plain_circle`, `rural_lawn`), listed
 in `configs/scenarios.json`. Every scene has one set of sources shared by all its trajectories.
 - scenes (`src/scene/build_<scene>.py` -> `scenes/<scene>/`: meshes, `scene.xml`, terrain grid):
   - `plain`: real terrain, 100 x 100 m window of the DLR site, no buildings. Raw: `dgm1_669_5328.tif` (DGM1, 1 m
@@ -14,13 +14,13 @@ in `configs/scenarios.json`. Every scene has one set of sources shared by all it
   - `rural`: the DLR building and its terrain. Raw: `dlr_site_v4.obj` (Fusion export delivered by DLR, cm).
   - `urbandlr`: the DLR campus, 12 buildings and a tower on the real terrain, about 308 x 286 m. Raw: `DLR_Geom_3.stl` (DLR, mm);
     concrete buildings, 110 glass windows on 4 buildings.
-  - `urbansynth`: synthetic city, 4 x 4 concrete blocks on flat ground (backup of the real urban scene). No raw data.
   The raw files go in `data/raw/` (not in git: the OBJ is 728 MB).
-- trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m),
-  `circle5` (every 5 m), `lawn` (serpentine over the whole area, lines every 20 m, waypoints every 10 m), `lawnhalf`
-  (half of the area), `lawn100` (at 100 m).
+- trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m of arc),
+  `circle100` (the same at 100 m), `lawn` (serpentine at 20 m: 10 x 10 m grid in plain and rural, 20 x 20 m in
+  urbandlr). Subsets without new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` and the named subsets of the
+  layout (`configs/scenarios.json`). The synthetic city of the first datasets (`urbansynth`) is in `old/`.
 - `src/scene/layout.py`: sources of the scene and waypoints -> `scenes/<scene>/layouts/<trajectory>.npz`.
-Check against the first version of the thesis: `plain` and `urbansynth` are identical file by file; in `rural` the
+Check against the first version of the thesis: `plain` is identical file by file; in `rural` the
 terrain, the windows, the terrain grid, the sources and the waypoints are identical, the building has the same surface
 but another triangulation of its flat walls (551 k instead of 760 k triangles: the old scene was built with a version
 of the builder that was never committed); the circle layouts are identical (tests/test_scene.py against
@@ -45,9 +45,9 @@ Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/01_thre
    - `csi/`: whole CSI. `input.py` taps aligned on the detected preamble, phase and level fixed;
      `models.py` row encoders mlp, linear, cnn (1D along the delay), array (3D over the 4 x 4 antennas and delay)
    - `feat/`: covariance + ADP. `features.py`, `input.py`; `models.py` two branches with fusion
-   - one run: `python -m src.charting.common.train --pipeline csi --scenario urbansynth_circle --name base_s0 [--set model.head=tf]`
+   - one run: `python -m src.charting.common.train --pipeline csi --scenario rural_circle --name base_s0 [--set model.head=tf]`
    - an experiment: `python -m src.charting.common.queue experiments/csi/architectures.json`
-   - table: `python -m src.charting.common.evaluate --scenarios urbansynth_circle --runs csi/base_csi_s0 feat/base_feat_s0 [--groups]`
+   - table: `python -m src.charting.common.evaluate --scenarios rural_circle --runs csi/base_csi_s0 feat/base_feat_s0 [--groups]`
    - configs: `configs/csi.json`, `configs/feat.json`; experiments: `experiments/input.json`,
      `experiments/<csi|feat>/architectures.json`, `experiments/<csi|feat>/losses.json`; results in
      `results/charting/<scenario>/<pipeline>/<run>/`

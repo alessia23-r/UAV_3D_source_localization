@@ -8,7 +8,7 @@ import pytest
 from src.scene import trajectory as T
 from src.scene.layout import ROOT, make, split
 
-REF = {"plain_circle": "scenario1_circle", "rural_circle": "scenario2_circle", "urbansynth_circle": "urbancircle_d1"}
+REF = {"plain_circle": "scenario1_circle", "rural_circle": "scenario2_circle"}
 NEEDS = {"plain_circle": ROOT / "data" / "raw" / "dgm1_669_5328.tif",
          "rural_circle": ROOT / "scenes" / "rural" / "meshes" / "terrain_ground.ply"}
 

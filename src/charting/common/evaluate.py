@@ -1,7 +1,7 @@
 """
 Comparison of charting runs with MUSIC4 on the same sources (src/music/run.py, same split and received file).
 
-    python -m src.charting.common.evaluate --scenarios urbansynth_circle [plain_circle ...]
+    python -m src.charting.common.evaluate --scenarios rural_circle [plain_circle ...]
                                            --runs csi/cnn_mlp_M_s0 feat/cnn_mlp_M_s0 [...]
                                            [--set val|test] [--groups] [--out results/tables/<file>.txt]
 

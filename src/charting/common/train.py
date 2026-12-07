@@ -1,7 +1,7 @@
 """
 One charting run, for either pipeline:
 
-    python -m src.charting.common.train --pipeline csi|feat --scenario urbansynth_circle --name base_s0
+    python -m src.charting.common.train --pipeline csi|feat --scenario rural_circle --name base_s0
                                         [--config <json with changes>] [--set model.head=tf --set train.steps=16000]
 
 The config is configs/<pipeline>.json plus the changes. The pipeline gives the input (src/charting/<pipeline>/

@@ -4,7 +4,7 @@ the drone waypoint, blocked or not by the scene (terrain, buildings, windows) wi
 seconds and is used to choose the trajectories; where the ray tracing dataset exists, its LoS (a direct path found,
 src/charting/common/data.los_matrix) is the reference and the two are compared (--check).
 
-    python -m src.scene.nlos plain_lawn rural_lawn urbansynth_lawn rural_circle --check
+    python -m src.scene.nlos plain_lawn rural_lawn urbandlr_lawn rural_circle --check
 
 Output results/scenes/los_<scenario>.npz: los (S, W) bool, waypoints (W, 3) of the layout. Printed per scenario and
 per waypoint subset (all, the named subsets of the layout, half_right for the circle): the share of NLoS links, of

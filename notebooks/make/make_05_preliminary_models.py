@@ -41,7 +41,7 @@ from src.metrics.metrics import paired_bootstrap
 
 WP = "half_right"                                    # "all" or "half_right"
 SIZE, LOSS, STEPS = "M", "tri", 8000                 # the screening runs
-SCEN = ["plain_circle", "rural_circle", "urbansynth_circle"]
+SCEN = ["plain_circle", "rural_circle"]
 PIPES = ["csi", "feat"]
 ROW_COL = {"array": "#2a78d6", "cnn": "#2a9d8f", "mlp": "#d6452a", "linear": "#7b3fbf", "none": "0.45"}
 HEAD_MK = {"mlp": "o", "gru": "s", "lstm": "D", "tf": "^", "cnn": "v"}

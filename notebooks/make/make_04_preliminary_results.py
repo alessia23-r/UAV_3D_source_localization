@@ -47,8 +47,8 @@ from src.common.waypoints import select, subset_rec
 WP = "half_right"                                  # "all" or "half_right"
 PRE, MTAG = ("", "") if WP == "all" else ("half_", f"_{WP}")   # run prefix and MUSIC4 file tag of the subset
 
-SCEN = ["plain_circle", "rural_circle", "urbansynth_circle"]   # urbandlr_circle when its geometry is final
-COL = {"plain_circle": "#2a78d6", "rural_circle": "#d6452a", "urbandlr_circle": "#7b3fbf", "urbansynth_circle": "#2a9d8f"}
+SCEN = ["plain_circle", "rural_circle"]   # urbandlr_circle when its geometry is final
+COL = {"plain_circle": "#2a78d6", "rural_circle": "#d6452a", "urbandlr_circle": "#7b3fbf"}
 OUT = ROOT / "results" / "report" / ("" if WP == "all" else WP)
 OUT.mkdir(parents=True, exist_ok=True)
 pd.set_option("display.width", 200)

@@ -5,12 +5,12 @@ lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same rec
 rule and same split (src/common/split.py) as channel charting.
 
 Run from the repo root:
-    python -m src.music.run urbansynth_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right] [--el-up]
+    python -m src.music.run rural_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right] [--el-up]
 With --waypoints (src/common/waypoints.py) only those waypoints are used; if the run with every waypoint is already
 there its angles are reused and only the positions are computed again (seconds). With --el-up the elevation is searched
 also above the drone (-90 to +90 degrees instead of -90 to 0): with the planar array a direction and its mirror image
 in the array plane give the same steering vector, so the sign of the elevation is not observable and the peak may fall
-on either image; output with the suffix _elup (flights below some sources, e.g. urbansynth_square5).
+on either image; output with the suffix _elup (flights below some sources).
 Output: results/music/<scenario>[_F<nf>][_elup]_<set>[_<waypoints>].npz with
     ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
 """
