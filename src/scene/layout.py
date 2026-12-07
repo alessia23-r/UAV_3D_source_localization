@@ -12,9 +12,9 @@ A trajectory may override its parameters for one scene (per_scene); a route traj
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
 ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
 "sides": "NE" only those sides of the ring, contiguous, e.g. an L); a subset waypoint closer than margin to a
-building stops the build. Waypoints over no ground are dropped when the scene has an irregular outline
-(builder.outline(), urbandlr): the drone flies only over the delivered terrain. Every file is written once and loaded
-afterwards (--force to rebuild). The scene itself is built first if missing.
+building stops the build. In a scene with an irregular outline and tall buildings (builder.free_flight(), urbandlr) the
+drone flies only over the delivered terrain and around the buildings that reach its height (trajectory.go_around).
+Every file is written once and loaded afterwards (--force to rebuild). The scene itself is built first if missing.
 
     python -m src.scene.layout plain_circle [--force]
 """
@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.scene.trajectory import waypoints
+from src.scene.trajectory import waypoints, go_around
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads((ROOT / "configs" / "scenarios.json").read_text())
@@ -115,6 +115,26 @@ def route_subset(W, B, scene, traj, name, st):
     return idx
 
 
+def fly_free(W, B, scene, wp, closed, line=None):
+    """The flight inside builder.free_flight at its own height, which is set by the ground under the first waypoint. line:
+    label of the line of every waypoint of a serpentine, the lines less than half as long as the longest are left out."""
+    from src.dataset.terrain import Terrain
+    ground = Terrain(ROOT / "scenes" / scene / "terrain_grid.npz").ground_z
+    z = None
+    for _ in range(5):                                        # the first waypoint can move, and the height with it
+        z0 = z if z is not None else ground(*W[0, :2]) + W[0, 2]
+        free = B.free_flight(z0)
+        if line is not None:
+            from shapely import contains_xy
+            n = np.bincount(line, contains_xy(free, W[:, 0], W[:, 1]))
+            W, line = W[(n >= n.max() / 2)[line]], None
+        Q = go_around(W, free, wp, closed)
+        z = ground(*Q[0, :2]) + Q[0, 2]
+        if abs(z - z0) < 0.05:
+            return Q
+    raise ValueError(f"{scene}: the flight height does not settle")
+
+
 def scene_sources(scene, force=False):
     f = ROOT / "scenes" / scene / "sources.npz"
     dens = CONFIG["scenes"][scene]["density"]
@@ -138,14 +158,16 @@ def make(name, force=False):
     xy, h = scene_sources(scene, force)
     p = params(scene, traj)
     W = waypoints(B.area(), p.pop("kind"), **p)
-    if hasattr(B, "outline"):                                 # irregular terrain: only waypoints over the ground
-        from shapely.geometry import Point
-        from shapely.prepared import prep
-        ground = prep(B.outline())
-        keep = [ground.contains(Point(x, y)) for x, y in W[:, :2]]
-        if not all(keep):
-            print(f"{name}: {len(W) - sum(keep)} of {len(W)} waypoints over no ground dropped")
-        W = W[keep]
+    if hasattr(B, "free_flight"):                             # irregular terrain, tall buildings
+        n = len(W)
+        if traj == "lawn":                                    # first line forwards or backwards: the shorter flight
+            k = 0 if p.get("along") == "v" else 1
+            Q = [fly_free(w, B, scene, p["wp"], False, np.unique(w[:, k].round(2), return_inverse=True)[1])
+                 for w in (W, waypoints(B.area(), "lawn", **p, flip=True))]
+            W = min(Q, key=lambda w: np.linalg.norm(np.diff(w[:, :2], axis=0), axis=1).sum())
+        else:
+            W = fly_free(W, B, scene, p["wp"], closed=traj.startswith("circle"))
+        print(f"{name}: {n} waypoints -> {len(W)}, over the ground and around the tall buildings")
     extra = subsets(W, B, scene, traj)
     f.parent.mkdir(parents=True, exist_ok=True)
     np.savez(f, sources=np.c_[xy, h], heights=h, waypoints=W, **extra)

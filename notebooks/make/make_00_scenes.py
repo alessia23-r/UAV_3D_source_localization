@@ -14,12 +14,20 @@ the sources and the drone trajectories. The scene and the layout are built if mi
 Trajectories, all planar (height measured from the ground under the first waypoint):
 - `circle`: orbit at 20 m, a waypoint every 10 m of arc (the first datasets);
 - `circle100`: the same orbit at 100 m;
-- `lawn`: serpentine at 20 m on a 10 x 10 m grid.
+- `lawn`: serpentine at 20 m, traced on a 10 x 10 m grid in `plain` and `rural` and on a 20 x 20 m grid in `urbandlr`.
+
+The serpentine compared across the scenes is `lawn20x20`, the same 20 x 20 m grid everywhere, flown
+with lines along y.
+
+In `urbandlr` the drone stays over the delivered terrain and goes around the buildings that reach its height
+(red in the top views: the tower and building 6); the lines of its serpentine run along y.
 
 Subsets of the serpentine need no new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` (coarser grid) and the
-named subsets of the layout: `street` (waypoints that never fly over a building), `lshape` (two sides of the rural
-ring, more NLoS) and `square` (urbansynth, the streets around the four central blocks).
+named subsets of the layout: `street` (waypoints that never fly over a building) and `lshape` (two sides of the rural
+ring, more NLoS).
 
+0. **Sizes and windows**: area, relief, buildings and windows of every scene in metres, and one row per building of
+   `urbandlr`, numbered as in the plan.
 1. **Top views**, one figure per trajectory or subset (`top_<name>.png`), every scene that has it side by side; the
    first waypoint is the star.
 2. **3D views** (plotly) with the serpentine at 20 m only: rotate with the mouse, zoom with the wheel, click the legend
@@ -47,20 +55,19 @@ import plotly.graph_objects as go
 from IPython.display import display
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 from src.scene.layout import make, builder, CONFIG
-from src.scene.meshio import read_ply
+from src.scene.meshio import read_ply, sizes, sides, footprints
 from src.common.waypoints import select, NAMED
 
-SCENES = ["plain", "rural", "urbansynth"]             # urbandlr when its new geometry arrives
+SCENES = ["plain", "rural", "urbandlr"]
 TRAJ = ["circle", "circle100", "lawn"]
 MAX_SOURCES = 5000
 OUT = ROOT / "results" / "scenes"
 OUT.mkdir(parents=True, exist_ok=True)
 EARTH = matplotlib.colors.LinearSegmentedColormap.from_list("earth", ["#d8cfa4", "#9c8a55", "#6e5c32"])  # terrain, low to high
-COLORS = {"ground": "#8fae6b", "paved": "#9a9a9a", "concrete": "#c9b9a6", "glass": "#7fb7e6"}
-STYLE = {"lawn": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "circle": dict(c="#e8590c", lw=1.4, ms=3.5),
+COLORS = {"ground": "#8fae6b", "paved": "#9a9a9a", "concrete": "#c9b9a6", "glass": "#1f77e6"}
+STYLE = {"lawn20x20": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "circle": dict(c="#e8590c", lw=1.4, ms=3.5),
          "circle100": dict(c="#e8590c", lw=1.4, ms=3.5, ls="--"),
-         "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4),
-         "square": dict(c="#d62728", lw=2, ms=4)}
+         "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4)}
 """),
     ("md", "## Helpers"),
     ("code", r"""
@@ -114,14 +121,55 @@ for scene in SCENES:
     for t in TRAJ:
         S, Ws[t], sub = points(f"{scene}_{t}", g)
         subs.update({k: (t, v) for k, v in sub.items()})
+    subs["lawn20x20"] = ("lawn", select(Ws["lawn"], "lawn20x20"))
     DATA[scene] = (M, S, Ws, subs)
     print(f"{scene}: {len(S)} sources, " + ", ".join(f"{t} {len(W)} wp at {W[0, 2]:.1f} m" for t, W in Ws.items())
           + "".join(f", {k} {len(v)} wp of {t}" for k, (t, v) in subs.items()))
 """),
     ("md", r"""
+## 0. Sizes and windows
+Everything is measured on the meshes. *Sides*: smallest rectangle around the ground or the building. *Height*: highest
+point of the building above the ground at its centre. A window is one glass pane.
+"""),
+    ("code", r"""
+SIZES, rows = {}, []
+for scene, (M, S, Ws, subs) in DATA.items():
+    SIZES[scene] = B = pd.DataFrame(sizes(M))
+    V = np.vstack([v for k, (v, f) in M.items() if k.startswith("terrain")])
+    from shapely.geometry import MultiPoint
+    L, W = sides(MultiPoint(V[:, :2]).convex_hull)
+    rows.append({"scene": scene, "long side [m]": L, "short side [m]": W, "relief [m]": np.ptp(V[:, 2]), "buildings": len(B),
+                 "lowest [m]": B["height [m]"].min() if len(B) else np.nan, "highest [m]": B["height [m]"].max() if len(B) else np.nan,
+                 "windows": int(B["windows"].sum()) if len(B) else 0, "buildings with windows": int((B["windows"] > 0).sum()) if len(B) else 0,
+                 "glass [m2]": B["glass [m2]"].sum() if len(B) else 0.0})
+TAB0 = pd.DataFrame(rows)
+TAB0.to_csv(OUT / "sizes.csv", index=False)
+display(TAB0.style.format(precision=1, na_rep="").hide(axis="index"))
+if "urbandlr" in SIZES:
+    SIZES["urbandlr"].to_csv(OUT / "urbandlr_buildings.csv", index=False)
+    display(SIZES["urbandlr"].style.format(precision=1).hide(axis="index"))
+"""),
+    ("code", r"""
+if "urbandlr" in DATA:                                # plan of urbandlr: buildings numbered as in the table, windows in blue
+    M, B = DATA["urbandlr"][0], SIZES["urbandlr"]
+    fig, ax = plt.subplots(figsize=(9, 8))
+    for r, p in zip(B.itertuples(index=False), footprints(*M["buildings_concrete"])):
+        ax.fill(*p.exterior.xy, color="#c9b9a6" if r.windows else "#dddddd", ec="0.4", lw=0.6)
+        for q in p.interiors:
+            ax.fill(*q.xy, color="white")
+        x, y = p.representative_point().coords[0]
+        ax.text(x, y, f"{r.building}" + (f"\n{r.windows} windows" if r.windows else ""), ha="center", va="center", fontsize=9)
+    V, F = M["windows_glass"]
+    for k, f in enumerate(F):
+        ax.plot(V[f, 0], V[f, 1], "-", c="#1f77e6", lw=3, solid_capstyle="butt", label="windows" if k == 0 else None)
+    ax.set_aspect("equal"); ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]"); ax.legend(loc="lower left")
+    ax.set_title(f"urbandlr: {len(B)} buildings, {B.windows.sum()} windows on {(B.windows > 0).sum()} of them")
+    plt.tight_layout(); fig.savefig(OUT / "urbandlr_windows.png", dpi=150, facecolor="white"); plt.show()
+"""),
+    ("md", r"""
 ## 1. Top views
 One figure per trajectory or subset: terrain height (earth tones), buildings (grey), windows (blue), sources (green),
-waypoints in flight order. `circle100` has the same top view as `circle` (only the height changes).
+waypoints in flight order. Red: buildings the drone goes around. `circle100` has the same top view as `circle` (only the height changes).
 """),
     ("code", r"""
 def background(ax, scene):
@@ -151,7 +199,7 @@ def waypoints_of(scene, name):                        # (trajectory, waypoints i
     return None
 
 
-for name in ["lawn", "circle", "street", "lshape", "square"]:
+for name in ["lawn20x20", "circle", "street", "lshape"]:
     scenes = [sc for sc in DATA if waypoints_of(sc, name) is not None]
     if not scenes:
         continue
@@ -160,6 +208,10 @@ for name in ["lawn", "circle", "street", "lshape", "square"]:
     for ax, scene in zip(axes[0], scenes):
         t, W = waypoints_of(scene, name)
         background(ax, scene)
+        if hasattr(builder(scene), "tall"):           # what the drone goes around at this height
+            g = builder(scene).tall(W[0, 2] - builder(scene).CLEARANCE)
+            for p in getattr(g, "geoms", [g]):
+                ax.fill(*p.exterior.xy, color="#d62728", zorder=4)
         ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, **dict(st, lw=max(st["lw"], 1.5), ms=max(st["ms"], 3)))
         ax.plot(*W[0, :2], "*", color=c, ms=16, zorder=6, markeredgecolor="k")
         n = len(np.unique(W[:, :2], axis=0))
@@ -176,14 +228,15 @@ def figure3d(scene):
     for k, (V, F) in M.items():
         fig.add_trace(go.Mesh3d(x=V[:, 0], y=V[:, 1], z=V[:, 2], i=F[:, 0], j=F[:, 1], k=F[:, 2],
                                 color=next((c for n, c in COLORS.items() if n in k), "#b0b0b0"),
-                                opacity=0.55 if "glass" in k else 1.0, flatshading=True, name=k, showlegend=True,
+                                opacity=1.0, flatshading=True, name=k, showlegend=True,
                                 lighting=dict(ambient=0.55, diffuse=0.7), hoverinfo="skip"))
     s = subsample(S)
     fig.add_trace(go.Scatter3d(x=s[:, 0], y=s[:, 1], z=s[:, 2], mode="markers", name=f"sources ({len(s)} of {len(S)})",
                                marker=dict(size=2, color=s[:, 2], colorscale="Viridis", showscale=False)))
-    W = Ws["lawn"]                                    # only the serpentine at 20 m: the others are in the top views
-    fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"lawn at 20 m ({len(W)})",
-                               line=dict(color=STYLE["lawn"]["c"], width=4), marker=dict(size=2.5, color=STYLE["lawn"]["c"])))
+    t = "lawn20x20"                                   # only this serpentine: the others are in the top views
+    W = Ws["lawn"][subs[t][1]]
+    fig.add_trace(go.Scatter3d(x=W[:, 0], y=W[:, 1], z=W[:, 2], mode="lines+markers", name=f"{t} at 20 m ({len(W)})",
+                               line=dict(color=STYLE[t]["c"], width=4), marker=dict(size=2.5, color=STYLE[t]["c"])))
     fig.update_layout(title=scene, height=750, margin=dict(l=0, r=0, t=40, b=0), legend=dict(itemsizing="constant"),
                       scene=dict(aspectmode="data", xaxis_title="x [m]", yaxis_title="y [m]", zaxis_title="z [m]"))
     fig.write_html(OUT / f"{scene}.html", include_plotlyjs="cdn")
@@ -240,8 +293,8 @@ waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks
 (scene, trajectory, subset) in `MAP`.
 """),
     ("code", r"""
-MAP = [("plain", "lawn", "all"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
-       ("urbansynth", "lawn", "street"), ("urbansynth", "lawn", "square")]
+MAP = [("plain", "lawn", "lawn20x20"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
+       ("urbandlr", "circle", "all"), ("urbandlr", "lawn", "lawn20x20")]
 MAP = [m for m in MAP if m[0] in DATA]
 CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
 

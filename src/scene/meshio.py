@@ -1,7 +1,8 @@
 """
 Small helpers shared by the scene builders: binary PLY read and write (the format Sionna loads), the Mitsuba XML
 with the radio materials of the thesis (28 GHz: ITU concrete, glass, metal, and the custom ground of the system
-model, eps_r 10.7492, sigma 7.9972 S/m) and the regular terrain grid used to put sources and waypoints on the ground.
+model, eps_r 10.7492, sigma 7.9972 S/m) the regular terrain grid used to put sources and waypoints on the ground
+and the sizes of a scene (buildings, windows).
 """
 from pathlib import Path
 
@@ -79,3 +80,55 @@ def done(scene_dir, force=False):
         return False
     print(f"{d.name}: scene already built, loaded (--force to rebuild)")
     return True
+
+
+def footprints(V, F):
+    """One polygon per building, largest first."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    t = V[F][:, :, :2]
+    a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    up = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > 1e-4
+    g = unary_union([Polygon(x) for x in t[up]]).buffer(0.05, join_style=2).buffer(-0.05, join_style=2)
+    return sorted((p for p in getattr(g, "geoms", [g]) if p.area > 5), key=lambda p: -p.area)
+
+
+def sides(g):
+    """Long and short side of the smallest rectangle around g [m]."""
+    c = np.array(g.minimum_rotated_rectangle.exterior.coords)
+    L = np.linalg.norm(np.diff(c[:3], axis=0), axis=1)
+    return L.max(), L.min()
+
+
+def sizes(M):
+    """Rows of dict, one per building: position, sides, footprint, height above the ground, windows, glass area."""
+    from scipy.interpolate import NearestNDInterpolator
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from shapely import contains_xy
+    if "buildings_concrete" not in M:
+        return []
+    Vt = np.vstack([V for k, (V, F) in M.items() if k.startswith("terrain")])
+    ground = NearestNDInterpolator(Vt[:, :2], Vt[:, 2])
+    V, F = M["buildings_concrete"]
+    c, A = np.zeros((0, 2)), np.zeros(0)
+    if "windows_glass" in M:
+        Vw, Fw = M["windows_glass"]
+        a = np.linalg.norm(np.cross(Vw[Fw[:, 1]] - Vw[Fw[:, 0]], Vw[Fw[:, 2]] - Vw[Fw[:, 0]]), axis=1) / 2
+        _, u = np.unique(Vw.round(3), axis=0, return_inverse=True)
+        Fu = u.ravel()[Fw]
+        G = coo_matrix((np.ones(2 * len(Fu)), (Fu[:, [0, 1]].ravel(), Fu[:, [1, 2]].ravel())), shape=(len(Vw),) * 2)
+        lab = np.unique(connected_components(G, directed=False)[1][Fu[:, 0]], return_inverse=True)[1].ravel()
+        A = np.bincount(lab, a)
+        c = np.stack([np.bincount(lab, Vw[Fw][:, :, i].mean(1) * a) / A for i in (0, 1)], 1)
+    rows = []
+    for i, p in enumerate(footprints(V, F)):
+        q = p.buffer(0.2)
+        k = contains_xy(q, V[:, 0], V[:, 1])
+        w = contains_xy(q, c[:, 0], c[:, 1]) if len(c) else np.zeros(0, bool)
+        L, B = sides(p)
+        x, y = p.representative_point().coords[0]
+        rows.append({"building": i + 1, "x [m]": x, "y [m]": y, "long side [m]": L, "short side [m]": B,
+                     "footprint [m2]": p.area, "height [m]": V[k, 2].max() - float(ground(p.centroid.x, p.centroid.y)),
+                     "windows": int(w.sum()), "glass [m2]": float(A[w].sum())})
+    return rows

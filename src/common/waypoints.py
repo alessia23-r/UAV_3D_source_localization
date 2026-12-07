@@ -5,7 +5,7 @@ their links are not used at all (charting: their rows are removed, not only mask
 
     all             every waypoint
     half_right      the waypoints with x larger than the centre of the trajectory (right half of the circle)
-    lawn<L>x<S>     on the dense serpentine (lines along x): one line every L m and one waypoint every S m along it
+    lawn<L>x<S>     on the serpentine, always flown with lines along y: one line every L m and one waypoint every S m along it
                     (lawn20x20, lawn20x10, ...), L and S multiples of the dense grid
     street, ...     named subsets of a trajectory (subsets in configs/scenarios.json, e.g. street: the waypoints of the
                     serpentine that never fly over a building), in flight order; indices saved in the layout by
@@ -13,7 +13,7 @@ their links are not used at all (charting: their rows are removed, not only mask
 
 The kept waypoints stay in the flight order; when the kept arc crosses the first waypoint of the flight it is
 rotated so that it is one continuous piece. The kept lines of a serpentine subset are flown again as a serpentine
-(alternate direction, from the lowest line up), so consecutive waypoints are always neighbours (the GRU and LSTM
+(alternate direction, from the first line on the left), so consecutive waypoints are always neighbours (the GRU and LSTM
 heads read the waypoints in this order).
 """
 import json
@@ -37,18 +37,38 @@ def check(which):
 
 
 def lawn_subset(q, line, step, tol=0.5):
-    """Indices of the serpentine subset: lines every `line` m, waypoints every `step` m, flown as a serpentine."""
-    on = lambda d, s: np.abs(d - s * np.round(d / s)) < tol
-    dy, dx = q[:, 1] - q[:, 1].min(), q[:, 0] - q[:, 0].min()
-    idx = np.flatnonzero(on(dy, line) & on(dx, step))
-    if len(idx) == 0:
-        raise ValueError(f"lawn{line:g}x{step:g}: no waypoint on this grid")
-    rows = np.round(dy[idx] / line).astype(int)
+    """Indices of the serpentine subset: lines every `line` m, waypoints every `step` m, flown as a serpentine. The lines
+    run along y in every scene, whatever the order of the traced flight. Waypoints off the grid (urbandlr, around a building) stay with their line."""
+    a, b = 1, 0                                                        # along the lines, across them
+    on = lambda v, s: np.abs(v - s * np.round(v / s)) < tol
+    u, c = q[:, a] - q[:, a].min(), q[:, b] - q[:, b].min()
+    values, count = np.unique(c.round(1), return_counts=True)
+    c = c - values[count > 2].min()                                    # the first line, not a lone waypoint
+    val, cnt = np.unique(u.round(1), return_counts=True)
+    u = u - val[cnt > 2].min()
+    lines = [v for v in values[count > 2] - values[count > 2].min()]
+    row = np.full(len(q), -1)
+    for k, v in enumerate(lines):
+        row[np.abs(c - v) < tol] = k
+    pitch = min(np.diff(val[cnt > 2])) if (cnt > 2).sum() > 1 else step
+    node = (row >= 0) & on(u, pitch)
+    detour = np.zeros(len(q), bool)
+    last = np.where(node, np.arange(len(q)), -1)
+    last = np.maximum.accumulate(last)
+    nxt = np.where(node, np.arange(len(q)), len(q))
+    nxt = np.minimum.accumulate(nxt[::-1])[::-1]
+    for i in np.flatnonzero(~node):
+        if last[i] >= 0 and nxt[i] < len(q) and row[last[i]] == row[nxt[i]]:
+            detour[i], row[i] = True, row[last[i]]
     out = []
-    for k, r in enumerate(np.unique(rows)):
-        i = idx[rows == r]
-        i = i[np.argsort(q[i, 0])]
-        out.append(i if k % 2 == 0 else i[::-1])
+    for k, v in enumerate(lines):
+        if on(v, line):
+            i = np.flatnonzero((row == k) & ((node & on(u, step)) | detour))
+            if len(i):
+                i = i if q[i[-1], a] >= q[i[0], a] else i[::-1]
+                out.append(i if len(out) % 2 == 0 else i[::-1])
+    if not out:
+        raise ValueError(f"lawn{line:g}x{step:g}: no waypoint on this grid")
     return np.concatenate(out)
 
 

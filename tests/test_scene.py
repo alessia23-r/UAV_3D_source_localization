@@ -29,13 +29,14 @@ def test_lawn_and_circle():
 def test_lawn_subsets():
     from src.common.waypoints import select
     w = T.lawn(square(), alt=20.0, line=10.0, wp=5.0)
-    assert len(w) == 231 and np.array_equal(select(w, "lawn10x5"), np.arange(231))
+    v = T.lawn(square(), alt=20.0, line=10.0, wp=5.0, along="v")
+    assert len(w) == 231 and np.array_equal(select(v, "lawn10x5"), np.arange(231))     # always flown with lines along y
     from src.scene.layout import on_route
     k = on_route(w, [[0, 30], [100, 30], [100, 60], [0, 60]])               # street: lawn waypoints along a route
     assert len(k) == 21 + 2 + 21 and np.linalg.norm(np.diff(w[k, :2], axis=0), axis=1).max() <= 10 + 1e-9
     for s, n, step in (("lawn20x10", 66, 20), ("lawn20x20", 36, 20)):
-        k = select(w, s)
-        d = np.linalg.norm(np.diff(w[k, :2], axis=0), axis=1)
+        k = select(v, s)
+        d = np.linalg.norm(np.diff(v[k, :2], axis=0), axis=1)
         assert len(k) == n and d.max() <= step + 1e-9                  # continuous: no jump at the line change
     with pytest.raises(ValueError):
         select(w, "lawn7")
@@ -74,3 +75,47 @@ def test_urbandlr_scene():
     n = np.cross(Vb[Fb[:, 1]] - Vb[Fb[:, 0]], Vb[Fb[:, 2]] - Vb[Fb[:, 0]])
     a = np.linalg.norm(n, axis=1)
     assert ((n[:, 2] / np.maximum(a, 1e-12) < -0.9) * a / 2).sum() < 0.02 * (a / 2).sum()   # undersides only (overhangs)
+
+
+def test_urbandlr_windows():
+    """110 panes on 4 buildings, 2 triangles each."""
+    from src.scene import build_urbandlr as U
+    from src.scene.meshio import read_ply, sizes
+    if not U.RAW.exists():
+        pytest.skip(f"{U.RAW} missing")
+    M = {f.stem: read_ply(f) for f in (U.OUT / "meshes").glob("*.ply")}
+    n = [r["windows"] for r in sizes(M)]
+    assert len(M["windows_glass"][1]) == 220 and len(n) == 13 and sorted(x for x in n if x) == [14, 28, 32, 36]
+
+
+@pytest.mark.parametrize("traj", ["circle", "circle100", "lawn"])
+def test_urbandlr_flight(traj):
+    """The whole path, not only the waypoints, stays over the ground and away from what reaches the flight height."""
+    from shapely.geometry import LineString, Polygon
+    from src.dataset.terrain import Terrain
+    from src.scene import build_urbandlr as U
+    W = np.load(make(f"urbandlr_{traj}"))["waypoints"]
+    P = np.r_[W[:, :2], W[:1, :2]] if traj != "lawn" else W[:, :2]
+    z = Terrain(U.OUT / "terrain_grid.npz").ground_z(*W[0, :2]) + W[0, 2]
+    path, tall = LineString(P), U.tall(z - U.CLEARANCE)
+    assert Polygon(U.outline().exterior).contains(path) and np.linalg.norm(np.diff(P, axis=0), axis=1).max() < 36
+    assert tall.is_empty or path.distance(tall) > U.FLIGHT_MARGIN - 0.1
+    assert path.distance(U.tall(30.0)) > U.FLIGHT_MARGIN - 0.1             # the tower, at every height
+
+
+def test_go_around_keeps_a_free_flight():
+    from shapely.geometry import box
+    w = T.lawn(square(), alt=20.0)
+    assert T.go_around(w, box(-1, -1, 101, 101), 10.0) is w
+    g = T.go_around(w, box(-1, -1, 101, 101).difference(box(45, 35, 55, 65)), 10.0)
+    assert len(g) >= len(w) - 2 and not any(45 < x < 55 and 35 < y < 65 for x, y, _ in g)
+
+
+def test_lawn_subsets_urbandlr():
+    """Lines along y with a detour: 20 x 20 is the whole flight, a coarser one keeps whole lines, detour included."""
+    from src.common.waypoints import select
+    q = np.load(make("urbandlr_lawn"))["waypoints"]
+    assert np.array_equal(select(q, "lawn20x20"), np.arange(len(q)))
+    k = select(q, "lawn40x20")
+    assert len(np.unique(k)) == len(k) and 0.4 * len(q) < len(k) < 0.6 * len(q)
+    assert len(select(np.load(make("plain_lawn"))["waypoints"], "lawn20x20")) == 36
