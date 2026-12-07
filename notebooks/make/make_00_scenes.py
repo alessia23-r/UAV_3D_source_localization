@@ -334,7 +334,7 @@ serpentine, so it needs no new ray tracing. Above every panel: number of waypoin
 fewer than 4 LoS waypoints (where MUSIC4 lacks LoS angles) and sources with none. The star is the first waypoint.
 """),
     ("code", r"""
-SUBC = {"lawn20x20": "#1f77b4", "street": "#2ca02c", "lshape": "#9467bd", "around6": "#bcbd22", "half": "#ff7f0e",
+SUBC = {"lawn20x20": "#1f77b4", "street": "#2ca02c", "cross": "#8c564b", "lshape": "#9467bd", "around6": "#bcbd22", "half": "#ff7f0e",
         "perimeter": "#17becf", "corners": "#d62728", "square": "#e377c2", "circle": "#e8590c"}
 RING = {"perimeter", "corners", "square", "around6"}           # closed flights
 OPTS = {sc: ["lawn20x20"] + [k for k in NAMED if k in DATA[sc][3]] + ["circle"] for sc in DATA}

@@ -16,7 +16,9 @@ that point, and only that one is kept at margin: the others may be flown over) o
 west half of lawn20x20), {"perimeter": true} (the border of lawn20x20), {"corners": true} (its 4 corners),
 {"square": 20} (a square of that side centred on the area, on the traced grid), {"free": true} (the waypoints of
 lawn20x20 at least margin from every building) or {"streets": "NW-SE"} (one pass between two sides or corners
-along the streets, never over a building); "drop_last": k leaves out the last k waypoints of such a subset; a subset waypoint closer than margin to a
+along the streets, never over a building); {"rect": [x0, x1, y0, y1]} (the closed
+rectangle through those grid lines, from its north west corner, not checked against the buildings); "drop_first" and
+"drop_last": k leave out the first or last k waypoints of such a subset; a subset waypoint closer than margin to a
 building stops the build. In a scene with an irregular outline and tall buildings (builder.free_flight(), urbandlr) the
 drone flies only over the delivered terrain and around the buildings that reach its height (trajectory.go_around).
 Every file is written once and loaded afterwards (--force to rebuild). The scene itself is built first if missing.
@@ -206,16 +208,17 @@ def route_subset(W, B, scene, traj, name, st):
     """Indices of the waypoints of the subset: on a route (vertices, or around the buildings, checked against them) or
     in a corner of the flight (corner, not checked: the serpentine may fly over the low buildings)."""
     r = st[scene]
-    if isinstance(r, dict) and set(r) & {"corner", "half", "perimeter", "free", "corners", "square", "streets"}:
-        idx = (corner(W, r["corner"], r.get("frac", 0.5)) if "corner" in r else
+    if isinstance(r, dict) and set(r) & {"corner", "half", "perimeter", "free", "corners", "square", "streets", "rect"}:
+        x0, x1, y0, y1 = r.get("rect", (0, 0, 0, 0))
+        idx = (on_route(W, [[x0, y1], [x1, y1], [x1, y0], [x0, y0], [x0, y1]]) if "rect" in r else
+               corner(W, r["corner"], r.get("frac", 0.5)) if "corner" in r else
                corner(W, r["half"], 0.5) if "half" in r else
                perimeter(W) if "perimeter" in r else
                corners(W) if "corners" in r else
                square(W, r["square"]) if "square" in r else
                streets(W, B.footprint(), st.get("margin", 3.0), r["streets"]) if "streets" in r else
                free(W, B.footprint(), st.get("margin", 3.0)))
-        if r.get("drop_last"):                                # the last waypoints of the flight left out
-            idx = idx[:-int(r["drop_last"])]
+        idx = idx[int(r.get("drop_first", 0)):len(idx) - int(r.get("drop_last", 0))]   # first / last waypoints left out
         step = np.linalg.norm(np.diff(W[idx, :2], axis=0), axis=1).max()
         print(f"{scene}_{traj}: subset {name} {len(idx)} of {len(W)} waypoints, longest step {step:.0f} m")
         return idx
