@@ -11,7 +11,12 @@ A trajectory may override its parameters for one scene (per_scene); a route traj
 (routes) and exists only for the scenes listed there. A named subset (subsets) is given per scene as
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
 ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
-"sides": "NE" only those sides of the ring, contiguous, e.g. an L); a subset waypoint closer than margin to a
+"sides": "NE" only those sides of the ring, contiguous, e.g. an L; with "near": [x, y] only the building nearest to
+that point, and only that one is kept at margin: the others may be flown over) or as {"corner": "NW", "frac": 0.5} (the waypoints of lawn20x20 in that corner of the flight), {"half": "W"} (the
+west half of lawn20x20), {"perimeter": true} (the border of lawn20x20), {"corners": true} (its 4 corners),
+{"square": 20} (a square of that side centred on the area, on the traced grid), {"free": true} (the waypoints of
+lawn20x20 at least margin from every building) or {"streets": "NW-SE"} (one pass between two sides or corners
+along the streets, never over a building); "drop_last": k leaves out the last k waypoints of such a subset; a subset waypoint closer than margin to a
 building stops the build. In a scene with an irregular outline and tall buildings (builder.free_flight(), urbandlr) the
 drone flies only over the delivered terrain and around the buildings that reach its height (trajectory.go_around).
 Every file is written once and loaded afterwards (--force to rebuild). The scene itself is built first if missing.
@@ -73,11 +78,21 @@ def on_route(W, route, tol=0.5):
     return np.array(out, int)
 
 
-def around(W, fp, margin, k=0, sides="SENW"):
+def grid_values(v, tol=0.5):
+    """The coordinates of the grid lines along one axis: values shared by more than two waypoints (not the detours)."""
+    u, n = np.unique(v.round(1), return_counts=True)
+    return u[n > 2]
+
+
+def around(W, fp, margin, k=0, sides="SENW", near=None):
     """Route on the lawn grid: the lawn lines and columns outside the footprint grown by margin, k lines further out;
-    only the given sides of the ring (S, E, N, W, contiguous along the ring), all four: the closed ring."""
+    only the given sides of the ring (S, E, N, W, contiguous along the ring), all four: the closed ring. near (x, y):
+    only the building of the footprint nearest to that point."""
+    if near is not None:
+        from shapely.geometry import Point
+        fp = min(getattr(fp, "geoms", [fp]), key=lambda g: g.distance(Point(near)))
     x0, y0, x1, y1 = fp.buffer(margin).bounds
-    xs, ys = np.unique(W[:, 0].round(3)), np.unique(W[:, 1].round(3))
+    xs, ys = grid_values(W[:, 0]), grid_values(W[:, 1])
     lo = lambda v, t: v[v < t][::-1][k]
     hi = lambda v, t: v[v > t][k]
     try:
@@ -100,13 +115,117 @@ def subsets(W, B, scene, traj):
             for k, st in CONFIG["trajectories"][traj].get("subsets", {}).items() if scene in st}
 
 
+def corner(W, which="NW", frac=0.5):
+    """The waypoints of lawn20x20 in one corner of the flight (frac of each side), in the order of lawn20x20."""
+    from src.common.waypoints import lawn_subset
+    base = lawn_subset(W, 20.0, 20.0)
+    lo, hi = W[:, :2].min(0), W[:, :2].max(0)
+    x, y = W[base, 0], W[base, 1]
+    ix = (x <= lo[0] + frac * (hi[0] - lo[0]) + 0.5 if "W" in which else
+          x >= hi[0] - frac * (hi[0] - lo[0]) - 0.5 if "E" in which else np.ones(len(x), bool))
+    iy = (y >= hi[1] - frac * (hi[1] - lo[1]) - 0.5 if "N" in which else
+          y <= lo[1] + frac * (hi[1] - lo[1]) + 0.5 if "S" in which else np.ones(len(y), bool))
+    return base[ix & iy]
+
+
+def corners(W):
+    """The 4 waypoints of lawn20x20 nearest to the corners of the flown area: NW, NE, SE, SW."""
+    from src.common.waypoints import lawn_subset
+    base = lawn_subset(W, 20.0, 20.0)
+    lo, hi = W[base, :2].min(0), W[base, :2].max(0)
+    return np.array([base[np.argmin(np.linalg.norm(W[base, :2] - c, axis=1))]
+                     for c in ([lo[0], hi[1]], hi, [hi[0], lo[1]], lo)])
+
+
+def square(W, side):
+    """Closed square of the given side centred on the flown area, its waypoints on the traced grid."""
+    lo, hi = W[:, :2].min(0), W[:, :2].max(0)
+    c, h = (lo + hi) / 2, side / 2
+    return on_route(W, [[c[0] - h, c[1] + h], [c[0] + h, c[1] + h], [c[0] + h, c[1] - h], [c[0] - h, c[1] - h],
+                        [c[0] - h, c[1] + h]])
+
+
+def streets(W, fp, margin, ends="NW-SE"):
+    """One pass across the area along the streets: the shortest flight between the waypoints of lawn20x20 nearest to
+    two sides or corners of the area (ends, e.g. "NW-SE", "W-E"), over the waypoints at least margin from every
+    building, from one to a neighbour (at most 30 m) only where the straight step keeps margin from the buildings."""
+    from scipy.sparse.csgraph import dijkstra
+    from shapely.geometry import LineString, Point
+    from shapely.prepared import prep
+    from src.common.waypoints import lawn_subset
+    base = lawn_subset(W, 20.0, 20.0)
+    P = W[base, :2]
+    ok = np.array([fp.distance(Point(p)) >= margin for p in P])
+    base, P = base[ok], P[ok]
+    grown, n = prep(fp.buffer(margin - 0.5)), len(P)
+    D = np.zeros((n, n))
+    for i in range(n):
+        for j in range(i):
+            d = np.linalg.norm(P[i] - P[j])
+            if d <= 30.0 and not grown.intersects(LineString([P[i], P[j]])):
+                D[i, j] = D[j, i] = d
+    lo, hi, mid = P.min(0), P.max(0), (P.min(0) + P.max(0)) / 2
+    where = dict(NW=[lo[0], hi[1]], NE=hi, SE=[hi[0], lo[1]], SW=lo, N=[mid[0], hi[1]], S=[mid[0], lo[1]],
+                 W=[lo[0], mid[1]], E=[hi[0], mid[1]])
+    a, b = (int(np.argmin(np.linalg.norm(P - np.asarray(where[e]), axis=1))) for e in ends.split("-"))
+    d, prev = dijkstra(D, indices=a, return_predecessors=True)
+    if not np.isfinite(d[b]):
+        raise ValueError(f"streets {ends}: no way along the streets")
+    path = [b]
+    while path[-1] != a:
+        path.append(prev[path[-1]])
+    return base[np.array(path[::-1])]
+
+
+def perimeter(W):
+    """The waypoints of lawn20x20 on the outer border of the flown area (union of 20 m squares around them, holes left
+    out), in order along that border, from the one nearest to the north west corner."""
+    from shapely.geometry import Point, box
+    from shapely.ops import unary_union
+    from src.common.waypoints import lawn_subset
+    base = lawn_subset(W, 20.0, 20.0)
+    P = W[base, :2]
+    area = unary_union([box(x - 10.5, y - 10.5, x + 10.5, y + 10.5) for x, y in P])
+    ring = max(getattr(area, "geoms", [area]), key=lambda g: g.area).exterior
+    edge = np.array([ring.distance(Point(p)) <= 11.0 for p in P])
+    idx = base[edge][np.argsort([ring.project(Point(p)) for p in P[edge]])]
+    nw = np.argmin(W[idx, 0] - W[idx, 1])
+    return np.r_[idx[nw:], idx[:nw]]
+
+
+def free(W, fp, margin):
+    """The waypoints of lawn20x20 at least margin from every building, in the order of lawn20x20 (the drone may pass
+    over a low building between two of them)."""
+    from shapely.geometry import Point
+    from src.common.waypoints import lawn_subset
+    base = lawn_subset(W, 20.0, 20.0)
+    return base[np.array([fp.distance(Point(x, y)) >= margin for x, y in W[base, :2]])]
+
+
 def route_subset(W, B, scene, traj, name, st):
-    """Indices of the waypoints on the route of the subset (checked against the buildings)."""
-    fp = B.footprint()
+    """Indices of the waypoints of the subset: on a route (vertices, or around the buildings, checked against them) or
+    in a corner of the flight (corner, not checked: the serpentine may fly over the low buildings)."""
     r = st[scene]
-    route = around(W, fp, st["margin"], r["around"], r.get("sides", "SENW")) if isinstance(r, dict) else r
+    if isinstance(r, dict) and set(r) & {"corner", "half", "perimeter", "free", "corners", "square", "streets"}:
+        idx = (corner(W, r["corner"], r.get("frac", 0.5)) if "corner" in r else
+               corner(W, r["half"], 0.5) if "half" in r else
+               perimeter(W) if "perimeter" in r else
+               corners(W) if "corners" in r else
+               square(W, r["square"]) if "square" in r else
+               streets(W, B.footprint(), st.get("margin", 3.0), r["streets"]) if "streets" in r else
+               free(W, B.footprint(), st.get("margin", 3.0)))
+        if r.get("drop_last"):                                # the last waypoints of the flight left out
+            idx = idx[:-int(r["drop_last"])]
+        step = np.linalg.norm(np.diff(W[idx, :2], axis=0), axis=1).max()
+        print(f"{scene}_{traj}: subset {name} {len(idx)} of {len(W)} waypoints, longest step {step:.0f} m")
+        return idx
+    fp = B.footprint()
+    route = (around(W, fp, st["margin"], r["around"], r.get("sides", "SENW"), r.get("near"))
+             if isinstance(r, dict) else r)
     idx = on_route(W, route)
     from shapely.geometry import Point
+    if isinstance(r, dict) and r.get("near") is not None:     # around one building: the others may be flown over
+        fp = min(getattr(fp, "geoms", [fp]), key=lambda g: g.distance(Point(r["near"])))
     d = np.array([fp.distance(Point(x, y)) for x, y in W[idx, :2]])
     if len(idx) < 2 or d.min() < st["margin"]:
         raise ValueError(f"{scene}_{traj}: {name} with {len(idx)} waypoints, {d.min():.1f} m from a building "

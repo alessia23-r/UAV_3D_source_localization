@@ -199,7 +199,7 @@ def waypoints_of(scene, name):                        # (trajectory, waypoints i
     return None
 
 
-for name in ["lawn20x20", "circle", "street", "lshape"]:
+for name in ["lawn20x20", "circle"]:                  # the other subsets: section 5
     scenes = [sc for sc in DATA if waypoints_of(sc, name) is not None]
     if not scenes:
         continue
@@ -294,7 +294,7 @@ waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks
 """),
     ("code", r"""
 MAP = [("plain", "lawn", "lawn20x20"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
-       ("urbandlr", "circle", "all"), ("urbandlr", "lawn", "lawn20x20")]
+       ("urbandlr", "circle", "all"), ("urbandlr", "lawn", "street"), ("urbandlr", "lawn", "around6")]
 MAP = [m for m in MAP if m[0] in DATA]
 CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
 
@@ -325,6 +325,55 @@ for j, (scene, t, k) in enumerate(MAP):
     cb.ax.set_yticklabels(["0", "1", "2", "3", ">= 4"])
     a.set_title(f"{scene}_{t} ({k}): {100 * (l.sum(1) < 4).mean():.1f}% of sources with < 4 LoS", fontsize=10)
 plt.tight_layout(); fig.savefig(OUT / "los_maps.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+"""),
+    ("md", r"""
+## 5. Trajectories and subsets
+Every scene with its options: lawn20x20, the named subsets of its serpentine (`configs/scenarios.json`, the same name
+means the same idea in every scene) and the circle (also at 100 m). Every subset uses waypoints of the traced
+serpentine, so it needs no new ray tracing. Above every panel: number of waypoints, share of NLoS links, sources with
+fewer than 4 LoS waypoints (where MUSIC4 lacks LoS angles) and sources with none. The star is the first waypoint.
+"""),
+    ("code", r"""
+SUBC = {"lawn20x20": "#1f77b4", "street": "#2ca02c", "lshape": "#9467bd", "around6": "#bcbd22", "half": "#ff7f0e",
+        "perimeter": "#17becf", "corners": "#d62728", "square": "#e377c2", "circle": "#e8590c"}
+RING = {"perimeter", "corners", "square", "around6"}           # closed flights
+OPTS = {sc: ["lawn20x20"] + [k for k in NAMED if k in DATA[sc][3]] + ["circle"] for sc in DATA}
+ncol = max(map(len, OPTS.values()))
+fig, axes = plt.subplots(len(OPTS), ncol, figsize=(4.6 * ncol, 4.6 * len(OPTS)), squeeze=False)
+rows = []
+for r, (scene, opts) in enumerate(OPTS.items()):
+    M, S, Ws, subs = DATA[scene]
+    fp = builder(scene).footprint() if hasattr(builder(scene), "footprint") else None
+    grid = Ws["lawn"][select(Ws["lawn"], "lawn20x20", f"{scene}_lawn")]
+    for c in range(ncol):
+        a = axes[r, c]
+        a.axis("off")
+        if c >= len(opts):
+            continue
+        k = opts[c]
+        if k == "circle":
+            W, L = Ws["circle"], LOS[f"{scene}_circle"]
+        else:
+            idx = select(Ws["lawn"], k, f"{scene}_lawn")
+            W, L = Ws["lawn"][idx], LOS[f"{scene}_lawn"][:, idx]
+        P = np.r_[W, W[:1]] if k == "circle" or k in RING or (k == "street" and scene == "rural") else W
+        n = L.sum(1)
+        s = subsample(S)
+        a.scatter(s[:, 0], s[:, 1], s=0.2, c="0.82")
+        if fp is not None:
+            for g in getattr(fp, "geoms", [fp]):
+                a.fill(*g.exterior.xy, color="#8c8c8c", alpha=0.8)
+        a.plot(grid[:, 0], grid[:, 1], "-", c="0.75", lw=0.5)
+        a.plot(P[:, 0], P[:, 1], "-o", c=SUBC.get(k, "k"), ms=3.5, lw=2, zorder=5)
+        a.plot(*W[0, :2], "*", c=SUBC.get(k, "k"), ms=15, mec="k", zorder=6)
+        a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([]); a.axis("on")
+        a.set_title(f"{scene}: {k}{' (also 100 m)' if k == 'circle' else ''}, {L.shape[1]} wp\n"
+                    f"NLoS {100 * (1 - L.mean()):.0f}%, < 4 LoS {100 * (n < 4).mean():.1f}%, "
+                    f"no LoS {100 * (n == 0).mean():.1f}%", fontsize=10)
+        rows.append(dict(scene=scene, option=k, W=L.shape[1], **{"NLoS links %": 100 * (1 - L.mean()),
+                         "sources with < 4 LoS %": 100 * (n < 4).mean(), "sources without LoS %": 100 * (n == 0).mean()}))
+plt.tight_layout(); fig.savefig(OUT / "subsets.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+display(pd.DataFrame(rows).style.format(precision=1).hide(axis="index"))
 """),
 ]
 

@@ -7,6 +7,8 @@ their links are not used at all (charting: their rows are removed, not only mask
     half_right      the waypoints with x larger than the centre of the trajectory (right half of the circle)
     lawn<L>x<S>     on the serpentine, always flown with lines along y: one line every L m and one waypoint every S m along it
                     (lawn20x20, lawn20x10, ...), L and S multiples of the dense grid
+    first<k>        the first k waypoints of lawn20x20 flown from the north west corner (ablation on the length of the
+                    flight)
     street, ...     named subsets of a trajectory (subsets in configs/scenarios.json, e.g. street: the waypoints of the
                     serpentine that never fly over a building), in flight order; indices saved in the layout by
                     src/scene/layout.py, need the scenario
@@ -27,16 +29,17 @@ WAYPOINTS = ("all", "half_right")
 NAMED = sorted({k for t in json.loads((ROOT / "configs" / "scenarios.json").read_text())["trajectories"].values()
                 for k in t.get("subsets", {})})
 LAWN = re.compile(r"lawn(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")
+FIRST = re.compile(r"first(\d+)")
 
 
 def check(which):
     """argparse type: a valid subset name."""
-    if which in WAYPOINTS or which in NAMED or LAWN.fullmatch(which):
+    if which in WAYPOINTS or which in NAMED or LAWN.fullmatch(which) or FIRST.fullmatch(which):
         return which
-    raise ValueError(f"waypoints {which!r}, expected one of {WAYPOINTS + tuple(NAMED)} or lawn<L>x<S>")
+    raise ValueError(f"waypoints {which!r}, expected one of {WAYPOINTS + tuple(NAMED)}, lawn<L>x<S> or first<k>")
 
 
-def lawn_subset(q, line, step, tol=0.5):
+def lawn_subset(q, line, step, tol=0.5, north_first=False):
     """Indices of the serpentine subset: lines every `line` m, waypoints every `step` m, flown as a serpentine. The lines
     run along y in every scene, whatever the order of the traced flight. Waypoints off the grid (urbandlr, around a building) stay with their line."""
     a, b = 1, 0                                                        # along the lines, across them
@@ -66,7 +69,7 @@ def lawn_subset(q, line, step, tol=0.5):
             i = np.flatnonzero((row == k) & ((node & on(u, step)) | detour))
             if len(i):
                 i = i if q[i[-1], a] >= q[i[0], a] else i[::-1]
-                out.append(i if len(out) % 2 == 0 else i[::-1])
+                out.append(i if (len(out) % 2 == 0) != north_first else i[::-1])
     if not out:
         raise ValueError(f"lawn{line:g}x{step:g}: no waypoint on this grid")
     return np.concatenate(out)
@@ -94,6 +97,9 @@ def select(q, which="all", scenario=None):
         return np.arange(W)
     if which in NAMED:
         return named(q, which, scenario)
+    m = FIRST.fullmatch(which)
+    if m:
+        return lawn_subset(q, 20.0, 20.0, north_first=True)[:int(m[1])]
     m = LAWN.fullmatch(which)
     if m:
         return lawn_subset(q, float(m[1]), float(m[2]))
