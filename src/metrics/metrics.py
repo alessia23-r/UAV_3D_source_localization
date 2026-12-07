@@ -3,8 +3,9 @@ Localization and chart metrics, the same for MUSIC and channel charting
 (system model, section 14).
 
 Localization, per source: 3D, horizontal 2D, absolute and signed vertical error.
-Over the sources: median, 90th and 95th percentile, maximum and number of sources
-localized. The bootstrap gives the 95% interval of the median 3D error, and the
+Over the sources (loc_stats, the same five for MUSIC and channel charting): median,
+90th and 95th percentile, RMSE and MAE (mean of the error), plus the number of
+sources localized. The bootstrap gives the 95% interval of the median 3D error, and the
 paired bootstrap tells whether two methods differ on the same sources.
 
 Chart quality: trustworthiness (TW), continuity (CT) and Kruskal stress (KS)
@@ -26,13 +27,24 @@ def errors(est, true):
                 ez=np.abs(diff[:, 2]), ez_signed=diff[:, 2])
 
 
+STATS = ("median", "p90", "p95", "rmse", "mae")
+
+
+def loc_stats(e):
+    """Median, p90, p95, RMSE and MAE of the errors e [m] (NaN, not localized, left out)."""
+    e = np.asarray(e, float)
+    e = e[np.isfinite(e)]
+    if len(e) == 0:
+        return {k: float("nan") for k in STATS}
+    return dict(median=float(np.median(e)), p90=float(np.percentile(e, 90)), p95=float(np.percentile(e, 95)),
+                rmse=float(np.sqrt(np.mean(e ** 2))), mae=float(np.mean(e)))
+
+
 def summary(err, n_total=None):
-    """Median, p90, p95 and max of each error, plus the signed vertical median."""
+    """loc_stats of each error, plus the signed vertical median."""
     out = {}
     for k in ("e3d", "e2d", "ez"):
-        e = err[k]
-        out[k] = dict(median=float(np.median(e)), p90=float(np.percentile(e, 90)),
-                      p95=float(np.percentile(e, 95)), max=float(e.max()))
+        out[k] = loc_stats(err[k])
     out["ez_signed_median"] = float(np.median(err["ez_signed"]))
     out["localized"] = int(len(err["e3d"]))
     if n_total is not None:

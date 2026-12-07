@@ -22,7 +22,7 @@ import numpy as np
 
 from src.charting.common import data as DATA
 from src.metrics.groups import LOS_KEYS, source_groups
-from src.metrics.metrics import paired_bootstrap
+from src.metrics.metrics import STATS, loc_stats, paired_bootstrap
 
 ROOT = DATA.ROOT
 RES = ROOT / "results"
@@ -67,7 +67,8 @@ def stats(d, ss=None):
     e = np.array([d[s] for s in (d if ss is None else ss) if s in d])
     if len(e) == 0:
         return "     -      -      -      -      -"
-    return f"{np.median(e):6.2f} {np.percentile(e, 90):6.2f} {np.percentile(e, 95):6.2f} {np.sqrt(np.mean(e ** 2)):6.2f} {e.mean():6.2f}"
+    s = loc_stats(e)
+    return " ".join(f"{s[k]:6.2f}" for k in STATS)
 
 
 def main():

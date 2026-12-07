@@ -30,6 +30,13 @@ from src.music.music import estimate_aoa
 from src.music.triangulate import localize
 from src.common.waypoints import check, select
 from src.receiver.make_received import out_path
+from src.metrics.metrics import STATS, loc_stats
+
+
+def fmt(e):
+    """The five error statistics of e, as one line (NaN, not localized, left out)."""
+    s = loc_stats(e)
+    return "  ".join(f"{k} {s[k]:.2f}" for k in STATS) + " m"
 
 ROOT = Path(__file__).resolve().parents[2]
 G = {}
@@ -101,7 +108,7 @@ def main():
         e = np.linalg.norm(est - G["pos"][ids], axis=1)
         np.savez(f, ids=ids, true=G["pos"][ids], est=est, phi=phi, theta=th, eta_db=G["eta"])
         print(f"{a.waypoints}: {G['on'].sum()} of {G['W']} waypoints, angles from {base.name}; localized "
-              f"{np.isfinite(e).mean():.3f}, median 3D {np.nanmedian(e):.2f} m -> {f}", flush=True)
+              f"{np.isfinite(e).mean():.3f}, 3D {fmt(e)} -> {f}", flush=True)
         return
     ids = split_sources(len(G["pos"]))[a.set]
     if a.n:
@@ -120,6 +127,7 @@ def main():
                       f"median 3D so far {np.nanmedian(e):.2f} m", flush=True)
     out.mkdir(parents=True, exist_ok=True)
     np.savez(f, ids=ids, true=G["pos"][ids], est=est, phi=phi, theta=th, eta_db=G["eta"])
+    print(f"  3D {fmt(np.linalg.norm(est - G['pos'][ids], axis=1))}", flush=True)
     print(f"saved -> {f} ({(time.time() - t0) / 60:.1f} min)", flush=True)
 
 

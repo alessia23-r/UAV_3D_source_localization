@@ -37,7 +37,7 @@ from src.charting.common.data import ROOT, load_received
 from src.charting.common.losses import triplet, multi_view
 from src.charting.common.triplets import TrueTriplets
 from src.common.waypoints import select
-from src.metrics.metrics import chart_quality
+from src.metrics.metrics import STATS, chart_quality, loc_stats
 
 PIPELINES = ("csi", "feat")
 
@@ -172,9 +172,8 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
     diff = P - pos[ev][None]
     e3, e2, ez = np.linalg.norm(diff, axis=2), np.linalg.norm(diff[..., :2], axis=2), np.abs(diff[..., 2])
     m = lambda e, f: float(np.mean([f(x) for x in e]))                       # noqa: E731, mean over draws
-    met = dict(n=int(len(ev)), median=m(e3, np.median), p90=m(e3, lambda x: np.percentile(x, 90)),
-               p95=m(e3, lambda x: np.percentile(x, 95)),
-               rmse=m(e3, lambda x: np.sqrt(np.mean(x ** 2))), mae=m(e3, np.mean),
+    st = [loc_stats(x) for x in e3]
+    met = dict(n=int(len(ev)), **{k: float(np.mean([s[k] for s in st])) for k in STATS},
                median_2d=m(e2, np.median), median_vert=m(ez, np.median),
                draws_median=[float(np.median(x)) for x in e3])
     met.update({k: v for k, v in chart_quality(Z[ev], pos[ev]).items() if k in ("tw", "ct", "ks")})
