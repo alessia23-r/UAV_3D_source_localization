@@ -5,7 +5,9 @@ the same file, split and usable rule as MUSIC (src/receiver/make_received.py, sr
 One sample = one source: a matrix with one row per waypoint, always in the flight order, rows of the waypoints
 that are not usable (detection and SNR > eta, the rule of the receiver) set to zero, plus the mask of the
 usable waypoints. What a row holds is decided by the pipeline (src/charting/csi/input.py, feat/input.py).
-The matrices are written once to data/inputs/<scenario>_<tag>.npy (float32, memory mapped).
+The matrices are written once to data/inputs/<scenario>_<tag>.npy (float32, memory mapped). With a part of the waypoints
+(config "waypoints") this file is used if it is there, otherwise a smaller one is written with those waypoints only,
+<scenario>_<tag>_<waypoints>.npy; both give the same input, and they can be deleted and written again at any time.
 """
 from pathlib import Path
 
@@ -40,30 +42,53 @@ def load_received(scenario, nf_db=NOISE_FIGURE_DB):
                 eta=float(z["eta_db"]), split=split_sources(S))
 
 
-def cached_matrix(rec, scenario, tag, D, fill, rebuild=False, chunk=8192):
-    """(S, W, D) float32 memory map, zeros where the waypoint is not usable.
+def whole(rec, keep):
+    """True when keep (waypoints in flight order, None: all) has every waypoint."""
+    return keep is None or len(keep) == rec["W"]
+
+
+def matrix_file(rec, scenario, tag, keep=None, name=None):
+    """File of the input matrix and if it has every waypoint."""
+    f = CACHE / f"{scenario}_{tag}.npy"
+    return (f, True) if whole(rec, keep) or f.exists() else (CACHE / f"{scenario}_{tag}_{name}.npy", False)
+
+
+def cached_matrix(rec, scenario, tag, D, fill, rebuild=False, chunk=8192, keep=None, name=None):
+    """X float32 memory map, (S, W, D) or (S, len(keep), D), zeros where the waypoint is not usable, and the columns of
+    the kept waypoints in it (keep: their indices, name: their name in the config).
     fill(h, s, w) -> (n, D): rows from the LS taps h (n, 16, L) of the usable links of sources s, waypoints w."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    f = CACHE / f"{scenario}_{tag}.npy"
-    if f.exists() and not rebuild:
-        return np.load(f, mmap_mode="r")
-    s_u, w_u = np.nonzero(rec["mask"])
-    links = rec["row"][s_u, w_u]
-    H = rec["file"]["h_hat"]
-    tmp = f.with_suffix(".tmp.npy")
-    X = np.lib.format.open_memmap(tmp, "w+", np.float32, (rec["S"], rec["W"], D))
-    for i in range(0, len(links), chunk):
-        sl = slice(i, i + chunk)
-        X[s_u[sl], w_u[sl]] = fill(H[links[sl]], s_u[sl], w_u[sl])
-    X.flush()
-    del X
-    tmp.rename(f)
-    return np.load(f, mmap_mode="r")
+    f, every = matrix_file(rec, scenario, tag, keep, name)
+    way = np.arange(rec["W"]) if every else np.asarray(keep)
+    cols = np.arange(len(way)) if not every or keep is None else np.asarray(keep)
+    shape = (rec["S"], len(way), D)
+    if rebuild or not f.exists():
+        s_u, c_u = np.nonzero(rec["mask"][:, way])
+        w_u = way[c_u]
+        links = rec["row"][s_u, w_u]
+        H = rec["file"]["h_hat"]
+        tmp = f.with_suffix(".tmp.npy")
+        X = np.lib.format.open_memmap(tmp, "w+", np.float32, shape)
+        for i in range(0, len(links), chunk):
+            sl = slice(i, i + chunk)
+            X[s_u[sl], c_u[sl]] = fill(H[links[sl]], s_u[sl], w_u[sl])
+        X.flush()
+        del X
+        tmp.rename(f)
+    X = np.load(f, mmap_mode="r")
+    if X.shape != shape:
+        raise ValueError(f"{f}: {X.shape} instead of {shape}, made with another layout: delete it")
+    return X, cols
 
 
-def link_energy(rec, tap_scale=None, chunk=8192):
-    """Energy of the LS taps (divided by tap_scale if given) of every usable link summed per source (S,)."""
-    s_u, w_u = np.nonzero(rec["mask"])
+def link_energy(rec, tap_scale=None, chunk=8192, keep=None):
+    """Energy of the LS taps (divided by tap_scale if given) of every usable link summed per source (S,), over the
+    waypoints in keep (None: all)."""
+    mask = rec["mask"]
+    if keep is not None:
+        mask = np.zeros_like(mask)
+        mask[:, keep] = rec["mask"][:, keep]
+    s_u, w_u = np.nonzero(mask)
     links = rec["row"][s_u, w_u]
     H = rec["file"]["h_hat"]
     e = np.zeros(rec["S"])

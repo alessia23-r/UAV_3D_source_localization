@@ -10,5 +10,6 @@ from src.charting.feat import features as FT
 D = FT.N_FEAT
 
 
-def build(rec, scenario, cfg, rebuild=False):
-    return cached_matrix(rec, scenario, "feat", D, lambda h, s, w: FT.features(h), rebuild)
+def build(rec, scenario, cfg, rebuild=False, keep=None, name=None):
+    """X, columns of the kept waypoints, factor per source (None: the rows are already normalised one by one)."""
+    return *cached_matrix(rec, scenario, "feat", D, lambda h, s, w: FT.features(h), rebuild, keep=keep, name=name), None

@@ -85,9 +85,9 @@ class Log:
             self.f.flush()
 
 
-def standardise(X, mask, train, keep, max_rows=200_000, seed=0):
+def standardise(X, mask, train, keep, max_rows=200_000, seed=0, scale=None):
     """Mean and std per component over the usable rows of the train sources (a random subset of rows).
-    X has every waypoint, mask only the kept ones (keep: their columns in X)."""
+    mask has only the kept waypoints, keep their columns in X, scale a factor per source (None: 1)."""
     s, w = np.nonzero(mask[train])
     s = np.asarray(train)[s]
     if len(s) > max_rows:
@@ -95,14 +95,19 @@ def standardise(X, mask, train, keep, max_rows=200_000, seed=0):
         s, w = s[k], w[k]
     order = np.argsort(s, kind="stable")
     rows = np.asarray(X[s[order], keep[w[order]]], np.float32)
+    if scale is not None:
+        rows = rows * scale[s[order], None]
     return rows.mean(0), rows.std(0) + 1e-6
 
 
-def to_device(X, mask, mu, sd, device, keep, chunk=1024):
+def to_device(X, mask, mu, sd, device, keep, chunk=1024, scale=None):
     S, D, W = X.shape[0], X.shape[2], len(keep)
     Xg = torch.empty((S, W, D), dtype=torch.float16, device=device)
     for i in range(0, S, chunk):
-        x = (np.asarray(X[i:i + chunk], np.float32)[:, keep] - mu) / sd
+        x = np.asarray(X[i:i + chunk], np.float32)[:, keep]
+        if scale is not None:
+            x = x * scale[i:i + chunk, None, None]
+        x = (x - mu) / sd
         x[~mask[i:i + chunk]] = 0
         Xg[i:i + chunk] = torch.from_numpy(x.astype(np.float16)).to(device)
     return Xg
@@ -123,9 +128,10 @@ def chart(net, Xg, Mg, chunk=512):
         return torch.cat([net(Xg[i:i + chunk].float(), Mg[i:i + chunk])[0] for i in range(0, len(Xg), chunk)]).cpu().numpy()
 
 
-def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None):
+def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None,
+        scale=None):
     """Core of a run, without files: returns the chart Z, the network and training info.
-    X (S, W_all, D) has every waypoint; mask (S, W) only the kept ones, keep their columns in X (None: all).
+    mask (S, W) has only the kept waypoints, keep their columns in X (None: all), scale a factor per source (None: 1).
     After each share of the steps in checks (e.g. 0.5, 0.75) on_check(share, Z) gets the chart so far; it may raise to
     stop the run (pruning). A check does not change the training, and its time is not counted in train_s."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -136,8 +142,8 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
     assert mask.shape == (S, W), (mask.shape, S, W)
     train = split["train"]
     has_input = mask.any(1)
-    mu, sd = standardise(X, mask, train, keep, seed=tc["seed"])
-    Xg = to_device(X, mask, mu, sd, device, keep)
+    mu, sd = standardise(X, mask, train, keep, seed=tc["seed"], scale=scale)
+    Xg = to_device(X, mask, mu, sd, device, keep, scale=scale)
     Mg = torch.from_numpy(mask).float().to(device)
     trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
     _, models = pipeline_modules(cfg["pipeline"])
@@ -204,14 +210,16 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
 
 
 def load(scenario, cfg):
-    """What fit and evaluate need: X (every waypoint), mask of the kept waypoints, positions, split, keep, W_all."""
+    """What fit and evaluate need: X, mask of the kept waypoints, positions, split, keep (the kept waypoints), cols (their
+    columns in X), scale (a factor per source, or None), W_all."""
     rec = load_received(scenario)
-    X = pipeline_modules(cfg["pipeline"])[0].build(rec, scenario, cfg["input"])
+    wp = cfg.get("waypoints", "all")
+    keep = select(rec["q"], wp, scenario)                             # switched off waypoints: their rows are removed
+    X, cols, scale = pipeline_modules(cfg["pipeline"])[0].build(rec, scenario, cfg["input"], keep=keep, name=wp)
     split = rec["split"]
     if cfg["eval_set"] == "test":                             # final model: train + val (80%)
         split = dict(split, train=split["trainval"])
-    keep = select(rec["q"], cfg.get("waypoints", "all"), scenario)    # switched off waypoints: their rows are removed
-    return dict(X=X, mask=rec["mask"][:, keep], pos=rec["pos"], split=split, keep=keep, W_all=rec["W"])
+    return dict(X=X, mask=rec["mask"][:, keep], pos=rec["pos"], split=split, keep=keep, cols=cols, scale=scale, W_all=rec["W"])
 
 
 def save(out, met, err, Z, net):
@@ -231,7 +239,7 @@ def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     mask, pos, split, keep = d["mask"], d["pos"], d["split"], d["keep"]
     wp = cfg.get("waypoints", "all")
     log(f"waypoints {wp}: {len(keep)} of {d['W_all']}")
-    Z, net, info = fit(cfg, d["X"], mask, pos, split, log, keep=keep)
+    Z, net, info = fit(cfg, d["X"], mask, pos, split, log, keep=d["cols"], scale=d["scale"])
     met, err = evaluate(Z, pos, split, mask, cfg)
     err["keep"] = keep
     met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"], waypoints=wp, W=int(len(keep)))

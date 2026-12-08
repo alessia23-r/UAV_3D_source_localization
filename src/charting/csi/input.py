@@ -7,12 +7,12 @@ taking second order quantities:
   align  "lhat": taps rotated so that the lag found by the preamble search of the receiver (l_hat) is tap 0,
                  as a real receiver cuts its window on the detected preamble; "none": as they come out.
   phase  "ref":  common phase removed (strongest antenna at the strongest tap real and positive); "none".
-  power  "source": one norm per source over its usable waypoints (the relative power between waypoints is
+  power  "source": one norm per source over its usable waypoints, only those of the flight in use (the relative power between waypoints is
                    kept, the level of the transmission is not used); "none": absolute level.
 """
 import numpy as np
 
-from src.charting.common.data import cached_matrix, link_energy
+from src.charting.common.data import cached_matrix, link_energy, matrix_file, whole
 from src.receiver.receiver import LAGS, TAP_NOISE
 
 N_ANT, N_TAPS = 16, LAGS.size
@@ -50,13 +50,24 @@ def to_real(h):
     return np.concatenate([h.real.reshape(n, -1), h.imag.reshape(n, -1)], 1).astype(np.float32)
 
 
-def build(rec, scenario, cfg, rebuild=False):
+def build(rec, scenario, cfg, rebuild=False, keep=None, name=None, chunk=256):
+    """X, columns of the kept waypoints, factor per source: when a part of the waypoints is read from the file with all of
+    them, it makes the norm of the kept ones 1 (the drone does not know the power at waypoints it never visits)."""
     whiten, align = cfg.get("whiten", "tap"), cfg.get("align", "lhat")
     phase, power = cfg.get("phase", "ref"), cfg.get("power", "source")
     scale = TAP_STD if whiten == "tap" else None
-    nrm = np.sqrt(np.maximum(link_energy(rec, scale), 1e-300)) if power == "source" else np.ones(rec["S"])
+    tag = f"csi_{whiten}_{align}_{phase}_{power}"
+    f, every = matrix_file(rec, scenario, tag, keep, name)
+    nrm = np.ones(rec["S"])
+    if power == "source" and (rebuild or not f.exists()):
+        nrm = np.sqrt(np.maximum(link_energy(rec, scale, keep=None if every else keep), 1e-300))
 
     def fill(h, s, w):
         return to_real(csi_rows(h, rec["lhat"][s, w], align, phase, whiten) / nrm[s, None, None])
 
-    return cached_matrix(rec, scenario, f"csi_{whiten}_{align}_{phase}_{power}", D, fill, rebuild)
+    X, cols = cached_matrix(rec, scenario, tag, D, fill, rebuild, keep=keep, name=name)
+    if power != "source" or not every or whole(rec, keep):
+        return X, cols, None
+    e = np.concatenate([(np.asarray(X[i:i + chunk])[:, cols].astype(np.float64) ** 2).sum((1, 2))
+                        for i in range(0, len(X), chunk)])
+    return X, cols, np.where(e > 0, 1 / np.sqrt(np.maximum(e, 1e-300)), 0).astype(np.float32)

@@ -120,7 +120,8 @@ def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
     log = train.Log(out / "log.txt")
     full = False
     try:
-        Z, net, info = train.fit(cfg, X, mask, pos, split, log, device, data["keep"], tun["checks"], on_check)
+        Z, net, info = train.fit(cfg, X, mask, pos, split, log, device, data["cols"], tun["checks"], on_check,
+                                 data["scale"])
     except torch.OutOfMemoryError:
         full = True
     if full:                                                          # outside the except: there the tensors are still alive

@@ -66,6 +66,6 @@ def test_charting_reads_both_kinds(traced, monkeypatch):
             np.savez(f, **a)
         monkeypatch.setattr(D, "CACHE", traced / kind)
         rec = D.load_received(SC)
-        out.append((np.array(I.build(rec, SC, {})), rec["mask"]))
+        out.append((np.array(I.build(rec, SC, {})[0]), rec["mask"]))
     assert out[0][0].shape == (3, 21, I.D) and out[0][1].any()
     assert np.array_equal(out[0][0], out[1][0]) and np.array_equal(out[0][1], out[1][1])

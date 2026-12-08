@@ -21,7 +21,8 @@ def setup(pipeline, D):
     tun["space"] = dict(tun["space"], **{"train.steps": [40], "train.batch": [16], "model.dims.nf": [16]})
     _, X, mask, pos, split = small(pipeline, D)
     mask[0] = False                                                   # a source that nobody hears
-    data = dict(X=X, mask=mask, pos=pos, split=split, keep=np.arange(X.shape[1]), W_all=X.shape[1])
+    data = dict(X=X, mask=mask, pos=pos, split=split, keep=np.arange(X.shape[1]), cols=np.arange(X.shape[1]), scale=None,
+                W_all=X.shape[1])
     tun["base"]["calib"] = {"frac": 0.2}
     return tun, data
 
