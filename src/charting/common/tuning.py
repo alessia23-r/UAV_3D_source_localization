@@ -2,18 +2,46 @@
 Hyperparameter tuning with Optuna: one study per scenario, pipeline (csi, feat) and head (mlp, gru, lstm, tf).
 The search space and the rules of the study are in experiments/tuning.json.
 
+    python -m src.charting.common.tuning --scenario rural_lawn --pipeline feat --head gru [--workers 4]
+
+One process per worker, each on its own GPU (default: all the visible ones), all on the same study. A worker that ends a
+trial asks for the next one; the TPE sampler uses every finished trial and stays away from the ones still running.
+Run the same command again after a stop: the finished trials are kept, the interrupted ones start again from zero.
+
+Output in results/optuna/<scenario>/<pipeline>_<head>/: study.log (the database of Optuna), tuning.json (the rules used),
+trials.csv (one row per trial, written at the end), worker_<i>.log, trial_<number>/.
+
 The first trials are the points of a Sobol sequence (the same ones for every study with the same space), so they cover
 the space evenly; they are computed here because the Sobol sampler of Optuna draws the lists of values at random.
+
+A trial trains one network (train.py) and gives Optuna the median 3D error on the validation sources, averaged over the
+draws of the known sources. During the training the same error, with one draw, decides if the trial is stopped.
+Output of a trial in <study>/trial_<number>/: config.json always; metrics.json (errors, chart quality, complexity),
+errors.npz, chart.npz and model.pt only for the completed ones.
 """
+import argparse
+import contextlib
+import fcntl
+import gc
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
+import optuna
+import torch
 from scipy.stats import qmc
 
+from src.charting.common import train
+from src.charting.common.complexity import inference_ms, network_cost
 from src.charting.common.data import ROOT
 from src.charting.common.train import default_config, merge, set_path
 
 TUNING = ROOT / "experiments" / "tuning.json"
+OUT = ROOT / "results" / "optuna"
+STATE = optuna.trial.TrialState
 
 
 def load(f=TUNING):
@@ -61,3 +89,175 @@ def config(tun, scenario, pipeline, head, params):
     for k, v in params.items():
         set_path(cfg, k, json.dumps(v))
     return dict(cfg, pipeline=pipeline, waypoints=tun["waypoints"][scenario], eval_set="val")
+
+
+def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
+    """One trial: data from train.load, out the folder of the study. Returns the median 3D error [m]."""
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    cfg = config(tun, scenario, pipeline, head, suggest(trial, space(tun, head)))
+    X, mask, pos, split = data["X"], data["mask"], data["pos"], data["split"]
+    out = out / f"trial_{trial.number:03d}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(json.dumps(dict(cfg, scenario=scenario, name=out.name), indent=2))
+    seen = np.r_[split["train"], split["val"]]                        # usable waypoints per source, without the test ones
+    links = mask[seen].sum(1)
+    cost = network_cost(cfg, X.shape[2], mask.shape[1], float(links[links > 0].mean()))
+    for k, v in cost.items():                                         # known before the training: saved for every trial
+        trial.set_user_attr(k, v)
+    one_draw = merge(cfg, {"calib": {"draws": 1}})
+
+    def on_check(share, Z):
+        if not np.isfinite(Z).all():
+            raise optuna.TrialPruned("the training diverged")
+        med = train.evaluate(Z, pos, split, mask, one_draw, device)[0]["median"]
+        trial.report(med, round(100 * share))
+        if trial.should_prune():
+            raise optuna.TrialPruned(f"median {med:.2f} m at {share:.0%}")
+
+    if device == "cuda":
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+    log = train.Log(out / "log.txt")
+    full = False
+    try:
+        Z, net, info = train.fit(cfg, X, mask, pos, split, log, device, data["keep"], tun["checks"], on_check)
+    except torch.OutOfMemoryError:
+        full = True
+    if full:                                                          # outside the except: there the tensors are still alive
+        gc.collect()
+        trial.set_user_attr("oom", True)
+        raise optuna.TrialPruned("not enough GPU memory")             # for the sampler it is a bad trial, not a missing one
+    if not np.isfinite(Z).all():
+        raise optuna.TrialPruned("the training diverged")
+    mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
+    met, err = train.evaluate(Z, pos, split, mask, cfg, device)
+    met.update(info, **cost, step_ms=1000 * info["train_s"] / cfg["train"]["steps"], mem_gb=mem,
+               infer_ms=inference_ms(net, X.shape[2], mask.shape[1], device))
+    train.save(out, met, dict(err, keep=data["keep"]), Z, net)
+    for k, v in met.items():
+        trial.set_user_attr(k, v)
+    log(f"trial {trial.number}: median {met['median']:.2f}  p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  |  "
+        f"{met['params'] / 1e6:.2f} M parameters, {met['flops_max'] / 1e9:.2f} GFLOP per source  |  {met['train_s']:.0f} s")
+    return met["median"]
+
+
+@contextlib.contextmanager
+def locked(f, wait=True):
+    """Only one process at a time in this block."""
+    with open(f, "w") as h:
+        fcntl.flock(h, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield h
+
+
+def open_study(out, tun, workers=1, seed=0):
+    storage = optuna.storages.JournalStorage(optuna.storages.journal.JournalFileBackend(str(out / "study.log")))
+    sampler = optuna.samplers.TPESampler(multivariate=True, constant_liar=True, seed=seed,
+                                         n_startup_trials=max(1, tun["sobol"] - workers + 1))    # TPE right after Sobol
+    pruner = optuna.pruners.MedianPruner(n_startup_trials=tun["sobol"], n_warmup_steps=0)
+    return optuna.create_study(study_name="study", storage=storage, sampler=sampler, pruner=pruner, direction="minimize",
+                               load_if_exists=True)
+
+
+def prepare(out, tun, scenario, head):
+    """Before the workers start: a new study gets its Sobol points, an interrupted one gets back its broken trials."""
+    rules = dict(tun, space=space(tun, head), waypoints=tun["waypoints"][scenario])
+    rules = {k: v for k, v in rules.items() if k not in ("heads", "trials")}          # more trials can be asked later
+    f = out / "tuning.json"
+    if f.exists() and json.loads(f.read_text()) != rules:
+        raise SystemExit(f"{f} differs from experiments/tuning.json: a study cannot change its rules, move its folder away")
+    f.write_text(json.dumps(rules, indent=2))
+    study = open_study(out, tun)
+    if not study.trials:
+        for p in sobol(rules["space"], tun["sobol"]):
+            study.enqueue_trial(p)
+    for t in study.get_trials(states=(STATE.RUNNING,)):
+        study.tell(t.number, state=STATE.FAIL)
+        params = t.params or t.system_attrs.get("fixed_params", {})
+        if params:
+            study.enqueue_trial(params)
+        print(f"trial {t.number} was interrupted, it starts again", flush=True)
+    return study
+
+
+def next_trial(study, tun, sp, lock):
+    """The next trial with its hyperparameters, None when the study has all its trials."""
+    with locked(lock):                                                # otherwise two workers could both take the last one
+        if len(study.get_trials(deepcopy=False, states=(STATE.RUNNING, STATE.COMPLETE, STATE.PRUNED))) >= tun["trials"]:
+            return None
+        trial = study.ask()
+        suggest(trial, sp)
+        return trial
+
+
+def work(out, tun, data, scenario, pipeline, head, worker=0, workers=1, device=None):
+    """Trials one after the other until the study is complete. An error stops the worker and leaves its trial open:
+    the next launch starts it again."""
+    seed = 1000 * worker + len(open_study(out, tun).trials)           # a new sequence after every launch
+    study = open_study(out, tun, workers, seed)
+    while (trial := next_trial(study, tun, space(tun, head), out / "ask.lock")) is not None:
+        try:
+            value = objective(trial, tun, data, scenario, pipeline, head, out, device)
+        except optuna.TrialPruned as e:
+            print(f"trial {trial.number} stopped: {e}", flush=True)
+            study.tell(trial, state=STATE.PRUNED)
+        else:
+            study.tell(trial, value)
+        gc.collect()
+
+
+def report(study, out):
+    study.trials_dataframe(attrs=("number", "value", "state", "params", "user_attrs", "intermediate_values", "datetime_start",
+                                  "datetime_complete")).to_csv(out / "trials.csv", index=False)
+    n = {s.name.lower(): len(study.get_trials(deepcopy=False, states=(s,))) for s in STATE}
+    print(f"{out}: " + ", ".join(f"{v} {k}" for k, v in n.items() if v))
+    if n["complete"]:
+        b = study.best_trial
+        print(f"best trial {b.number}: median {b.value:.2f} m, p90 {b.user_attrs['p90']:.2f} m, "
+              f"{b.user_attrs['params'] / 1e6:.2f} M parameters\n{json.dumps(b.params, indent=2)}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scenario", required=True)
+    ap.add_argument("--pipeline", required=True, choices=train.PIPELINES)
+    ap.add_argument("--head", required=True, choices=("mlp", "gru", "lstm", "tf"))
+    ap.add_argument("--workers", type=int, default=None, help="default: one per visible GPU")
+    ap.add_argument("--rules", type=Path, default=TUNING, help="another file like experiments/tuning.json")
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--worker", type=int, default=None, help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    tun = load(a.rules)
+    if a.scenario not in tun["waypoints"]:
+        raise SystemExit(f"{a.scenario}: choose its waypoints in {a.rules}")
+    out = a.out / a.scenario / f"{a.pipeline}_{a.head}"
+    cfg = config(tun, a.scenario, a.pipeline, a.head, {})
+    if a.worker is not None:
+        work(out, tun, train.load(a.scenario, cfg), a.scenario, a.pipeline, a.head, a.worker, a.workers)
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    gpus = [g for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g] or \
+        [str(i) for i in range(torch.cuda.device_count())]
+    workers = a.workers or max(1, len(gpus))
+    try:
+        with locked(out / "study.lock", wait=False) as lock:
+            study = prepare(out, tun, a.scenario, a.head)
+            train.load(a.scenario, cfg)                               # writes the input matrix once, before the workers read it
+            procs = []
+            for i in range(workers):
+                env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpus[i % len(gpus)]) if gpus else None
+                with open(out / f"worker_{i}.log", "a") as log:
+                    procs.append(subprocess.Popen([sys.executable, "-m", "src.charting.common.tuning", *sys.argv[1:],
+                                                   "--workers", str(workers), "--worker", str(i)],
+                                                  cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                                  pass_fds=(lock.fileno(),)))      # locked while a worker lives
+            print(f"{out}: {workers} workers, GPU {gpus or 'none'}", flush=True)
+            codes = [p.wait() for p in procs]
+            report(study, out)
+    except BlockingIOError:
+        raise SystemExit(f"{out}: this study is already running")
+    if any(codes):
+        raise SystemExit(f"a worker stopped with an error, see {out}/worker_*.log; then run the same command again")
+
+
+if __name__ == "__main__":
+    main()

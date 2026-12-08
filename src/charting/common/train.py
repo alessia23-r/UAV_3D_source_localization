@@ -203,34 +203,43 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
     return met, dict(ids=ev, e3d=e3, e2d=e2, ez=ez)
 
 
+def load(scenario, cfg):
+    """What fit and evaluate need: X (every waypoint), mask of the kept waypoints, positions, split, keep, W_all."""
+    rec = load_received(scenario)
+    X = pipeline_modules(cfg["pipeline"])[0].build(rec, scenario, cfg["input"])
+    split = rec["split"]
+    if cfg["eval_set"] == "test":                             # final model: train + val (80%)
+        split = dict(split, train=split["trainval"])
+    keep = select(rec["q"], cfg.get("waypoints", "all"), scenario)    # switched off waypoints: their rows are removed
+    return dict(X=X, mask=rec["mask"][:, keep], pos=rec["pos"], split=split, keep=keep, W_all=rec["W"])
+
+
+def save(out, met, err, Z, net):
+    np.savez(out / "errors.npz", **err)
+    np.savez(out / "chart.npz", Z=Z)
+    torch.save(net.state_dict(), out / "model.pt")
+    (out / "metrics.json").write_text(json.dumps(met, indent=2))
+
+
 def run(scenario, name, cfg, out_root=ROOT / "results" / "charting"):
     p = cfg["pipeline"]
     out = Path(out_root) / scenario / p / name
     out.mkdir(parents=True, exist_ok=True)
     log = Log(out / "log.txt")
     (out / "config.json").write_text(json.dumps(dict(cfg, scenario=scenario, name=name), indent=2))
-    rec = load_received(scenario)
-    inp, _ = pipeline_modules(p)
-    X = inp.build(rec, scenario, cfg["input"])
-    split = rec["split"]
-    if cfg["eval_set"] == "test":                             # final model: train + val (80%)
-        split = dict(split, train=split["trainval"])
+    d = load(scenario, cfg)
+    mask, pos, split, keep = d["mask"], d["pos"], d["split"], d["keep"]
     wp = cfg.get("waypoints", "all")
-    keep = select(rec["q"], wp, scenario)                             # switched off waypoints: their rows are removed
-    mask = rec["mask"][:, keep]
-    log(f"waypoints {wp}: {len(keep)} of {rec['W']}")
-    Z, net, info = fit(cfg, X, mask, rec["pos"], split, log, keep=keep)
-    met, err = evaluate(Z, rec["pos"], split, mask, cfg)
+    log(f"waypoints {wp}: {len(keep)} of {d['W_all']}")
+    Z, net, info = fit(cfg, d["X"], mask, pos, split, log, keep=keep)
+    met, err = evaluate(Z, pos, split, mask, cfg)
     err["keep"] = keep
     met.update(info, scenario=scenario, pipeline=p, name=name, eval_set=cfg["eval_set"], waypoints=wp, W=int(len(keep)))
     log(f"{scenario} {p}/{name} ({cfg['eval_set']}, {met['n']} sources): median {met['median']:.2f}  "
         f"p90 {met['p90']:.2f}  p95 {met['p95']:.2f}  RMSE {met['rmse']:.2f}  MAE {met['mae']:.2f} m  | 2D {met['median_2d']:.2f}  "
         f"vertical {met['median_vert']:.2f} m  | TW {met['tw']:.3f}  CT {met['ct']:.3f}  KS {met['ks']:.3f}"
         f"  | draws {', '.join(f'{x:.2f}' for x in met['draws_median'])}  | {info['train_s']:.0f} s")
-    np.savez(out / "errors.npz", **err)
-    np.savez(out / "chart.npz", Z=Z)
-    torch.save(net.state_dict(), out / "model.pt")
-    (out / "metrics.json").write_text(json.dumps(met, indent=2))
+    save(out, met, err, Z, net)
     return met
 
 
