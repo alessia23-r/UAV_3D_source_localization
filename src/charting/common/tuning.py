@@ -4,6 +4,8 @@ The search space and the rules of the study are in experiments/tuning.json.
 
     python -m src.charting.common.tuning --scenario rural_lawn --pipeline feat --head gru [--workers 4]
 
+    python -m src.charting.common.tuning --scenario rural_lawn --inputs       (only writes the input files, before the studies)
+
 One process per worker, each on its own GPU (default: all the visible ones), all on the same study. A worker that ends a
 trial asks for the next one; the TPE sampler uses every finished trial and stays away from the ones still running.
 Run the same command again after a stop: the finished trials are kept, the interrupted ones start again from zero.
@@ -220,8 +222,9 @@ def report(study, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", required=True)
-    ap.add_argument("--pipeline", required=True, choices=train.PIPELINES)
-    ap.add_argument("--head", required=True, choices=("mlp", "gru", "lstm", "tf"))
+    ap.add_argument("--pipeline", choices=train.PIPELINES)
+    ap.add_argument("--head", choices=("mlp", "gru", "lstm", "tf"))
+    ap.add_argument("--inputs", action="store_true", help="write the input files of both pipelines and stop")
     ap.add_argument("--workers", type=int, default=None, help="default: one per visible GPU")
     ap.add_argument("--rules", type=Path, default=TUNING, help="another file like experiments/tuning.json")
     ap.add_argument("--out", type=Path, default=OUT)
@@ -230,6 +233,13 @@ def main():
     tun = load(a.rules)
     if a.scenario not in tun["waypoints"]:
         raise SystemExit(f"{a.scenario}: choose its waypoints in {a.rules}")
+    if a.inputs:
+        for p in train.PIPELINES:
+            d = train.load(a.scenario, config(tun, a.scenario, p, "mlp", {}))
+            print(f"{a.scenario} {p}: input of {len(d['keep'])} waypoints ready", flush=True)
+        return
+    if not (a.pipeline and a.head):
+        ap.error("--pipeline and --head are needed")
     out = a.out / a.scenario / f"{a.pipeline}_{a.head}"
     cfg = config(tun, a.scenario, a.pipeline, a.head, {})
     if a.worker is not None:

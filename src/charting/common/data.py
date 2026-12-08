@@ -9,6 +9,8 @@ The matrices are written once to data/inputs/<scenario>_<tag>.npy (float32, memo
 (config "waypoints") this file is used if it is there, otherwise a smaller one is written with those waypoints only,
 <scenario>_<tag>_<waypoints>.npy; both give the same input, and they can be deleted and written again at any time.
 """
+import os
+import socket
 from pathlib import Path
 
 import numpy as np
@@ -67,7 +69,7 @@ def cached_matrix(rec, scenario, tag, D, fill, rebuild=False, chunk=8192, keep=N
         w_u = way[c_u]
         links = rec["row"][s_u, w_u]
         H = rec["file"]["h_hat"]
-        tmp = f.with_suffix(".tmp.npy")
+        tmp = f.with_suffix(f".{socket.gethostname()}_{os.getpid()}.tmp.npy")      # two jobs never write the same file
         X = np.lib.format.open_memmap(tmp, "w+", np.float32, shape)
         for i in range(0, len(links), chunk):
             sl = slice(i, i + chunk)

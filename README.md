@@ -61,5 +61,11 @@ Algorithm 1), `02_received` (usable links, lag, SNR); in `notebooks/preliminary/
 (MUSIC4 and charting results, half circle) and `preliminary_models` (architectures, quality against cost). Every
 notebook is written by its generator in `notebooks/make/`.
 
+## Cluster
+On CARA (SLURM) the long jobs are in `slurm/`, to launch from the repo root; the same command again goes on after a stop:
+    sbatch --array=0-4 slurm/raytracing.sh rural_lawn      # 5 nodes with 4 GPUs
+    sbatch slurm/receiver.sh rural_lawn                    # links, receiver, MUSIC4, inputs of the tuning
+    sbatch --array=0-7 slurm/tuning.sh rural_lawn          # the 8 studies (csi and feat, 4 heads), one node each
+
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
