@@ -22,6 +22,9 @@ SUB=$(python -c "
 import numpy as np, sys
 from src.scene.layout import make
 print(*[k for k in np.load(make(sys.argv[1])).files if k not in ('sources', 'heights', 'waypoints')])" "$SC" | tail -n 1)
+SUB="$SUB $(python -c "
+import json, sys
+print(json.load(open('experiments/tuning.json'))['waypoints'].get(sys.argv[1], ''))" "$SC")"                       # waypoints of the tuning too
 for S in val test; do
   [ -f "results/music/${SC}_$S.npz" ] || python -m src.music.run "$SC" --set "$S" --workers "$N"
   for W in $SUB; do
