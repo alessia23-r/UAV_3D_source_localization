@@ -119,3 +119,15 @@ def test_lawn_subsets_urbandlr():
     k = select(q, "lawn40x20")
     assert len(np.unique(k)) == len(k) and 0.4 * len(q) < len(k) < 0.6 * len(q)
     assert len(select(np.load(make("plain_lawn"))["waypoints"], "lawn20x20")) == 36
+
+
+@pytest.mark.parametrize("scene,n,subsets", [("plain", 36, dict(half=18, corners=4, square=4)),
+                                             ("rural", 60, dict(street=22, lshape=12, half=30, corners=4)),
+                                             ("urbandlr", 190, dict(street=13, cross=12, around6=13, half=102, perimeter=49, corners=4))])
+def test_grid_20(scene, n, subsets):
+    """The serpentine is on the 20 x 20 m grid in every scene, flown in the order of lawn20x20."""
+    from src.common.waypoints import select
+    z = np.load(make(f"{scene}_lawn"))
+    q = z["waypoints"]
+    assert len(q) == n and np.array_equal(select(q, "lawn20x20"), np.arange(n))
+    assert {k: len(z[k]) for k in z.files if k not in ("sources", "heights", "waypoints")} == subsets

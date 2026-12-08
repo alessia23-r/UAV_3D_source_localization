@@ -29,7 +29,7 @@ from src.common.split import split_sources
 from src.music.music import estimate_aoa
 from src.music.triangulate import localize
 from src.common.waypoints import check, select
-from src.receiver.make_received import out_path
+from src.receiver.make_received import open_received
 from src.metrics.metrics import STATS, loc_stats
 
 
@@ -43,7 +43,7 @@ G = {}
 
 
 def init(scenario, nf, which="all", el_up=False):
-    z = np.load(out_path(scenario, 1, nf_db=nf))
+    z = open_received(scenario, nf_db=nf)
     sidx, widx = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = sidx.max() + 1, widx.max() + 1
     row = -np.ones((S, W), int)

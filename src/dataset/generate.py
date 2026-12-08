@@ -9,6 +9,16 @@ Run from the repo root, inside tmux:
     python -m src.dataset.generate plain_circle --n-sources 20 --name plain_circle_test
 The layout (and the scene, if missing) is built first (src/scene/layout.py).
 Output: data/datasets/<name>.npz
+
+On several GPUs: one process per GPU, each with its own block of consecutive sources (0 <= part < parts),
+    python -m src.dataset.generate urbandlr_lawn --part 3 --parts 20
+Every pair is traced on its own, so the rows are the same as with one process, up to the small differences that Sionna
+has between two equal runs. The shards of a part are in
+data/datasets/<name>_shards/part_<part>_of_<parts>/; a pair already traced by any part is not traced again, so after a
+stop the number of parts can change. When every part is done,
+    python -m src.dataset.generate urbandlr_lawn --collect
+checks that no pair is missing and writes data/datasets/<name>.npz without the IQ: the signals stay in the shards, and the
+receiver reads them from there (src/receiver/make_received.py).
 """
 import argparse
 import os
@@ -65,31 +75,71 @@ def save_shard(shard_dir, index, buf):
     os.replace(tmp, final)
 
 
+def block(n, part, parts):
+    """Sources of a part: consecutive ones, the same number in every part (or one less)."""
+    if not 0 <= part < parts:
+        raise ValueError(f"part {part}: it goes from 0 to {parts - 1}")
+    return n * part // parts, n * (part + 1) // parts
+
+
+def pairs_done(shard_dir):
+    """Pairs in the shards of every part."""
+    done = set()
+    for f in shard_dir.rglob("shard_*.npz"):
+        with np.load(f) as z:
+            done |= set(zip(z["source_idx"].tolist(), z["waypoint_idx"].tolist()))
+    return done
+
+
 def merge(shard_dir, out_path, heights, name):
-    files = sorted(shard_dir.glob("shard_*.npz"))
+    files = sorted(shard_dir.rglob("shard_*.npz"))
     parts = [dict(np.load(f)) for f in files]
     data = {k: np.concatenate([p[k] for p in parts]) for k in KEYS}
     np.savez(out_path, **data, heights_agl=heights, scenario=name)
     print(f"merged {len(files)} shards, {len(data['iq'])} links -> {out_path}")
 
 
-def main(name, n_sources=None, out_name=None):
+def collect(name, n_sources=None, out_name=None):
+    """Everything but the IQ of all the parts in one file, source by source, in the order of the waypoints."""
+    out_name = out_name or name
+    S, W, heights = positions(name, n_sources)
+    keys = [k for k in KEYS if k != "iq"]
+    rows = {k: [] for k in keys}
+    files = sorted((OUT_DIR / f"{out_name}_shards").rglob("shard_*.npz"))
+    for f in files:
+        with np.load(f) as z:
+            for k in keys:
+                rows[k].append(z[k])
+    data = {k: np.concatenate(v) for k, v in rows.items()} if files else {"source_idx": np.zeros(0, int), "waypoint_idx": np.zeros(0, int)}
+    link, first = np.unique(data["source_idx"].astype(np.int64) * len(W) + data["waypoint_idx"], return_index=True)
+    want = np.array([s * len(W) + w for s, w in pairs(S, W, SCENARIOS[name]["max_dist"])], np.int64)
+    missing = np.setdiff1d(want, link)
+    if len(missing):
+        raise SystemExit(f"{out_name}: {len(missing)} of {len(want)} pairs are missing (first source {missing[0] // len(W)}), "
+                         "run the parts again")
+    np.savez(OUT_DIR / f"{out_name}.npz", **{k: v[first] for k, v in data.items()}, heights_agl=heights, scenario=name)
+    print(f"{out_name}: {len(link)} links from {len(files)} shards, IQ left in the shards")
+
+
+def main(name, n_sources=None, out_name=None, part=None, parts=None):
     cfg = SCENARIOS[name]
     out_name = out_name or name
-    shard_dir = OUT_DIR / f"{out_name}_shards"
+    root = OUT_DIR / f"{out_name}_shards"
+    shard_dir = root if part is None else root / f"part_{part:03d}_of_{parts:03d}"
     shard_dir.mkdir(parents=True, exist_ok=True)
 
     S, W, heights = positions(name, n_sources)
     todo = pairs(S, W, cfg["max_dist"])
-    done = set()
-    for f in shard_dir.glob("shard_*.npz"):
-        with np.load(f) as z:
-            done |= set(zip(z["source_idx"].tolist(), z["waypoint_idx"].tolist()))
+    if part is not None:
+        first, last = block(len(S), part, parts)
+        todo = [p for p in todo if first <= p[0] < last]
+        print(f"part {part} of {parts}: sources {first} to {last - 1}", flush=True)
+    done = pairs_done(root) & set(todo)
     n_shard = len(list(shard_dir.glob("shard_*.npz")))
-    print(f"{name}: {len(S)} sources x {len(W)} waypoints, {len(todo)} pairs, {len(done)} already done")
+    print(f"{name}: {len(S)} sources x {len(W)} waypoints, {len(todo)} pairs, {len(done)} already done", flush=True)
 
     scene, solver, preamble = build_scene(name), rt.PathSolver(), zc_preamble()
-    buf, n_new, t0 = {k: [] for k in KEYS}, 0, time.time()
+    buf, n_new, failed, t0 = {k: [] for k in KEYS}, 0, 0, time.time()
     for s, w in todo:
         if (s, w) in done:
             continue
@@ -99,7 +149,8 @@ def main(name, n_sources=None, out_name=None):
         try:
             r = link_iq(solver(scene, **cfg["solver"]), tx, rx, preamble)
         except Exception as e:
-            print(f"  pair ({s}, {w}) failed: {e}")
+            print(f"  pair ({s}, {w}) failed: {e}", flush=True)
+            failed += 1
             continue
         finally:
             scene.remove("tx")
@@ -113,10 +164,15 @@ def main(name, n_sources=None, out_name=None):
             n_shard, buf = n_shard + 1, {k: [] for k in KEYS}
             rate = n_new / (time.time() - t0)
             left = len(todo) - len(done) - n_new
-            print(f"  {n_new} pairs, {rate:.1f} pairs/s, about {left / rate / 60:.0f} min left")
+            print(f"  {n_new} pairs, {rate:.1f} pairs/s, about {left / rate / 60:.0f} min left", flush=True)
     if buf["iq"]:
         save_shard(shard_dir, n_shard, buf)
-    merge(shard_dir, OUT_DIR / f"{out_name}.npz", heights, name)
+    if part is None:
+        merge(root, OUT_DIR / f"{out_name}.npz", heights, name)
+        return
+    print(f"part {part} of {parts}: {n_new} new pairs, {failed} failed", flush=True)
+    if failed:
+        raise SystemExit("some pairs failed: the same command tries them again")
 
 
 if __name__ == "__main__":
@@ -124,5 +180,13 @@ if __name__ == "__main__":
     ap.add_argument("scenario", choices=list(SCENARIOS))
     ap.add_argument("--n-sources", type=int, default=None, help="test runs: only the first N sources")
     ap.add_argument("--name", default=None, help="output name, default the scenario name")
+    ap.add_argument("--part", type=int, default=None, help="block of sources of this process, from 0")
+    ap.add_argument("--parts", type=int, default=None, help="number of blocks, one per GPU")
+    ap.add_argument("--collect", action="store_true", help="after the parts: one file with everything but the IQ")
     a = ap.parse_args()
-    main(a.scenario, a.n_sources, a.name)
+    if (a.part is None) != (a.parts is None):
+        ap.error("--part and --parts go together")
+    if a.collect:
+        collect(a.scenario, a.n_sources, a.name)
+    else:
+        main(a.scenario, a.n_sources, a.name, a.part, a.parts)

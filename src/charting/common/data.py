@@ -13,7 +13,7 @@ import numpy as np
 
 from src.common.config import NOISE_FIGURE_DB
 from src.common.split import split_sources
-from src.receiver.make_received import out_path
+from src.receiver.make_received import open_received
 
 ROOT = Path(__file__).resolve().parents[3]
 CACHE = ROOT / "data" / "inputs"
@@ -21,7 +21,7 @@ CACHE = ROOT / "data" / "inputs"
 
 def load_received(scenario, nf_db=NOISE_FIGURE_DB):
     """Everything charting needs from the received file, per source and waypoint (h_hat stays lazy)."""
-    z = np.load(out_path(scenario, 1, nf_db=nf_db))
+    z = open_received(scenario, nf_db=nf_db)
     s, w = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = int(s.max()) + 1, int(w.max()) + 1
     row = -np.ones((S, W), int)

@@ -16,8 +16,8 @@ in `configs/scenarios.json`. Every scene has one set of sources shared by all it
     concrete buildings, 110 glass windows on 4 buildings.
   The raw files go in `data/raw/` (not in git: the OBJ is 728 MB).
 - trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m of arc),
-  `circle100` (the same at 100 m), `lawn` (serpentine at 20 m: 10 x 10 m grid in plain and rural, 20 x 20 m in
-  urbandlr). Subsets without new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` and the named subsets of the
+  `circle100` (the same at 100 m), `lawn` (serpentine at 20 m, 20 x 20 m grid in every
+  scene). Subsets without new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` and the named subsets of the
   layout (`configs/scenarios.json`). The synthetic city of the first datasets (`urbansynth`) is in `old/`.
 - `src/scene/layout.py`: sources of the scene and waypoints -> `scenes/<scene>/layouts/<trajectory>.npz`.
 Check against the first version of the thesis: `plain` is identical file by file; in `rural` the

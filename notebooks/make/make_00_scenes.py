@@ -14,10 +14,7 @@ the sources and the drone trajectories. The scene and the layout are built if mi
 Trajectories, all planar (height measured from the ground under the first waypoint):
 - `circle`: orbit at 20 m, a waypoint every 10 m of arc (the first datasets);
 - `circle100`: the same orbit at 100 m;
-- `lawn`: serpentine at 20 m, traced on a 10 x 10 m grid in `plain` and `rural` and on a 20 x 20 m grid in `urbandlr`.
-
-The serpentine compared across the scenes is `lawn20x20`, the same 20 x 20 m grid everywhere, flown
-with lines along y.
+- `lawn`: serpentine at 20 m on a 20 x 20 m grid, lines along y, the same in every scene (also called `lawn20x20`).
 
 In `urbandlr` the drone stays over the delivered terrain and goes around the buildings that reach its height
 (red in the top views: the tower and building 6); the lines of its serpentine run along y.
