@@ -23,6 +23,7 @@ def small(pipeline, D, steps=150):
     cfg["train"].update(steps=steps, batch=64)
     cfg["calib"].update(frac=0.2, draws=1)
     cfg["triplets"].update(k=5)
+    cfg["calib"]["net"] = dict(width=64, lr=3e-3, wd=1e-4, iters=3000)
     return cfg, X, mask, pos, split
 
 

@@ -197,7 +197,8 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
     has_input = mask.any(1)
     ev = split[cfg["eval_set"]]
     ev = ev[has_input[ev]]
-    P, _ = calibrate(Z, pos, split["train"], has_input, ev, cfg["calib"]["frac"], cfg["calib"]["draws"], device)
+    P, _ = calibrate(Z, pos, split["train"], has_input, ev, cfg["calib"]["frac"], cfg["calib"]["draws"], device,
+                     cfg["calib"].get("net"))
     diff = P - pos[ev][None]
     e3, e2, ez = np.linalg.norm(diff, axis=2), np.linalg.norm(diff[..., :2], axis=2), np.abs(diff[..., 2])
     m = lambda e, f: float(np.mean([f(x) for x in e]))                       # noqa: E731, mean over draws

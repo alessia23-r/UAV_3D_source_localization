@@ -23,7 +23,7 @@ def setup(pipeline, D):
     mask[0] = False                                                   # a source that nobody hears
     data = dict(X=X, mask=mask, pos=pos, split=split, keep=np.arange(X.shape[1]), cols=np.arange(X.shape[1]), scale=None,
                 W_all=X.shape[1])
-    tun["base"]["calib"] = {"frac": 0.2}
+    tun["base"]["calib"] = {"frac": 0.2, "net": {"width": 64, "iters": 300}}
     return tun, data
 
 

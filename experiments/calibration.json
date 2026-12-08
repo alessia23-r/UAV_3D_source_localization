@@ -1,0 +1,10 @@
+{
+  "_what": "Small calibration network (chart -> x, y, z): values tried by src/charting/common/calib_tuning.py with a cross validation on the known sources",
+  "folds": 5,
+  "grid": {
+    "width": [32, 64, 128, 256, 512, 1024],
+    "wd":    [1e-4, 1e-3, 1e-2],
+    "lr":    [1e-3, 3e-3],
+    "iters": [1000, 3000]
+  }
+}
