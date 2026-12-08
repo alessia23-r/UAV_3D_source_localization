@@ -1,0 +1,40 @@
+"""Study on the complexity: only the widths change, and the size of the network follows them."""
+import json
+
+import numpy as np
+import pytest
+
+from src.charting.common import scaling as S
+from src.charting.common import tuning as T
+from src.charting.common.complexity import network_cost
+from tests.test_train_smoke import PIPES
+from tests.test_trial import setup
+
+TUN = T.load()
+
+
+@pytest.mark.parametrize("pipeline,D", [("csi", 2 * 16 * 124), ("feat", 2240)])
+@pytest.mark.parametrize("head", list(TUN["heads"]))
+def test_scaled(pipeline, D, head):
+    for p in T.sobol(T.space(TUN, head), 4):
+        cfg = T.config(TUN, "rural_lawn", pipeline, head, p)
+        cost = []
+        for f in (0.25, 0.5, 1, 2):
+            c = S.scaled(cfg, f)
+            assert {k: v for k, v in c.items() if k != "model"} == {k: v for k, v in cfg.items() if k != "model"}
+            a, b = c["model"]["dims"], cfg["model"]["dims"]
+            assert a["nf"] == b["nf"] * f and a["ro"] == b["ro"] * f and a[S.WIDTH[head]] == b[S.WIDTH[head]] * f
+            assert all(a[k] == b[k] for k in b if k not in ("nf", "ro", S.WIDTH[head]))
+            cost.append(network_cost(c, D, 6, 3.0))
+        for k in ("params", "flops_max", "flops_mean"):
+            assert np.all(np.diff([x[k] for x in cost]) > 0), k
+        assert cost[2] == network_cost(cfg, D, 6, 3.0)
+
+
+def test_one_size(tmp_path):
+    tun, data = setup(*PIPES[0])
+    p = T.sobol(T.space(tun, "gru"), 1)[0]
+    cfg = S.scaled(T.config(tun, "rural_lawn", "csi", "gru", p), 0.25)
+    m = S.one_size(cfg, data, tmp_path / "size_0.25", "cpu")
+    z = json.loads((tmp_path / "size_0.25" / "metrics.json").read_text())
+    assert z["median"] == m["median"] and z["params"] > 0 and (tmp_path / "size_0.25" / "errors.npz").exists()

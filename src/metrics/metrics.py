@@ -69,14 +69,14 @@ def bootstrap_median_ci(e, seed=0, n_boot=N_BOOT):
     return tuple(float(x) for x in np.percentile(m, [2.5, 97.5]))
 
 
-def paired_bootstrap(e_a, e_b, seed=0, n_boot=N_BOOT):
-    """Median of e_a minus median of e_b on the same resampled sources: estimate and 95% interval.
+def paired_bootstrap(e_a, e_b, seed=0, n_boot=N_BOOT, alpha=0.05):
+    """Median of e_a minus median of e_b on the same resampled sources: estimate and interval (95% with alpha 0.05).
     If the interval does not contain zero the two methods differ significantly."""
     rng = np.random.default_rng(seed)
     e_a, e_b = np.asarray(e_a, float), np.asarray(e_b, float)
     idx = rng.integers(0, len(e_a), (n_boot, len(e_a)))
     diff = np.median(e_a[idx], axis=1) - np.median(e_b[idx], axis=1)
-    return float(np.median(e_a) - np.median(e_b)), tuple(float(x) for x in np.percentile(diff, [2.5, 97.5]))
+    return float(np.median(e_a) - np.median(e_b)), tuple(float(x) for x in np.percentile(diff, [50 * alpha, 100 - 50 * alpha]))
 
 
 # --------------------------------------------------------------------------- #

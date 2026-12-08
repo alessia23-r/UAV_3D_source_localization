@@ -1,0 +1,186 @@
+"""
+Builds notebooks/07_results.ipynb (run from the repo root: python notebooks/make/make_07_results.py).
+Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
+"""
+import json
+from pathlib import Path
+
+
+def when(cond, missing, code):
+    """A cell that says what is missing instead of failing."""
+    body = "\n".join("    " + x if x else x for x in code.strip("\n").split("\n"))
+    return f"if not ({cond}):\n    print({missing!r})\nelse:\n{body}"
+
+
+CELLS = [
+    ("md", r"""
+# 07 Results
+Final results on the test sources, which were never used before (`src/charting/common/final.py`). In every scene the model was chosen with the cross validation
+(`05_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine.
+
+1. **The models on the serpentine** of the tuning, against MUSIC4.
+2. **The chosen model on every trajectory**: trained again for each one, with the same hyperparameters.
+3. **Error distribution** on every trajectory.
+
+Errors: 3D, mean over the 3 draws of the known sources (5%). MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
+localized ones only, their share is in `localized`. The comparison is a paired bootstrap on the sources that MUSIC4 localizes, so in its favour; the 5% is divided
+by the number of comparisons in the scene. What is not there yet is skipped. Figures and tables are saved in `results/report/results/`.
+"""),
+    ("code", r"""
+import os, sys, json
+from pathlib import Path
+ROOT = Path.cwd()
+while not (ROOT / "src").is_dir() and ROOT != ROOT.parent:
+    ROOT = ROOT.parent
+os.chdir(ROOT); sys.path.insert(0, str(ROOT))
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+from IPython.display import display
+
+from src.charting.common.report import errors, final_runs, music
+from src.metrics.metrics import STATS, loc_stats, paired_bootstrap
+
+OUT = ROOT / "results" / "report" / "results"
+OUT.mkdir(parents=True, exist_ok=True)
+COL = dict(mlp="#0072b2", gru="#d55e00", lstm="#009e73", tf="#cc79a7")      # colour: head
+LS = dict(csi="--", feat="-")                                               # line: pipeline
+pd.set_option("display.width", 250, "display.max_columns", 50)
+
+RUNS = final_runs()
+SCENES = list(dict.fromkeys(RUNS["scene"])) if len(RUNS) else []
+if len(RUNS):
+    RUNS["flight"] = [w if sc.endswith("_lawn") else sc.split("_")[1] for sc, w in zip(RUNS["scenario"], RUNS["waypoints"])]
+    widest = RUNS.groupby("scenario")["W"].transform("max")                 # MUSIC4 with every waypoint has no name in the file
+    RUNS["music"] = [music(r["scenario"], r["waypoints"], "test", r["waypoints"] == "lawn20x20" or r["W"] == w and r["waypoints"] == "all")
+                     for (_, r), w in zip(RUNS.iterrows(), widest)]
+
+
+def save(fig, name):
+    fig.savefig(OUT / name, dpi=150, facecolor="white", bbox_inches="tight")
+
+
+def plain_log(a):
+    a.set_major_locator(LogLocator(subs=(1, 2, 5)))
+    a.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    a.set_minor_formatter(NullFormatter())
+
+
+def line(r, n):
+    # errors of a network, errors of MUSIC4 and their comparison
+    m = json.loads((r["folder"] / "metrics.json").read_text())
+    out = dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=m["n"], **{s: m[s] for s in STATS})
+    if r["music"] is not None:
+        mu, e = r["music"][1], errors(r["folder"])
+        ids = e.index.intersection(mu.index[mu.notna()])
+        out.update({f"MUSIC4_{s}": v for s, v in loc_stats(mu).items()}, localized=mu.notna().mean())
+        if len(ids):
+            d, ci = paired_bootstrap(e[ids].values, mu[ids].values, alpha=0.05 / n)
+            out.update(difference=d, low=ci[0], high=ci[1],
+                       compared_with_MUSIC4="no significant difference" if ci[0] <= 0 <= ci[1] else "better" if d < 0 else "worse")
+    return out
+
+
+def table(t, name):
+    T = pd.DataFrame([line(r, (t["scene"] == r["scene"]).sum()) for _, r in t.iterrows()])
+    T.to_csv(OUT / name, index=False)
+    display(T.style.format(precision=2, na_rep="").hide(axis="index"))
+    return T
+
+
+print(f"{len(RUNS)} final networks: " + ", ".join(f"{s} {(RUNS['scene'] == s).sum()} (chosen {RUNS[(RUNS['scene'] == s) & RUNS['chosen']]['model'].iloc[0]})"
+      for s in SCENES if len(RUNS[(RUNS["scene"] == s) & RUNS["chosen"]])) if len(RUNS) else "no final model yet (src.charting.common.final)")
+MAIN = RUNS[RUNS["main"]] if len(RUNS) else RUNS
+CHOSEN = RUNS[RUNS["chosen"]] if len(RUNS) else RUNS
+"""),
+    ("md", r"""
+## 1. The models on the serpentine
+All the models if they were trained (`--all-models`), otherwise only the chosen one. The choice was made before, with the cross validation: the order here
+does not change it.
+"""),
+    ("code", when("len(MAIN)", "no final model on the serpentine yet", r"""
+T1 = table(MAIN.sort_values(["scene", "chosen"], ascending=[True, False]), "serpentine.csv")
+""")),
+    ("code", when("len(MAIN)", "no final model on the serpentine yet", r"""
+ss = list(dict.fromkeys(MAIN["scene"]))
+fig, axes = plt.subplots(1, len(ss), figsize=(5.2 * len(ss), 4.4), squeeze=False, sharey=True)
+for ax, s in zip(axes[0], ss):
+    t = MAIN[MAIN["scene"] == s]
+    for _, r in t.iterrows():
+        p, h = r["model"].split()
+        e = np.sort(errors(r["folder"]).values)
+        ax.plot(e, np.arange(1, len(e) + 1) / len(e), color=COL[h], ls=LS[p], lw=2.4 if r["chosen"] else 1.3, label=r["model"])
+    M = t["music"].iloc[0]
+    if M is not None:
+        e = np.sort(M[1].dropna().values)
+        ax.plot(e, np.arange(1, len(e) + 1) / len(M[1]), color="k", ls=":", lw=1.8, label="MUSIC4")
+    ax.set(xscale="log", title=f"{s}, {t['flight'].iloc[0]}", xlabel="3D error [m]", ylim=(0, 1)); plain_log(ax.xaxis); ax.grid(True, which="both", alpha=0.3)
+axes[0, 0].set_ylabel("share of the test sources")
+hl = {l: a for ax in axes[0] for a, l in zip(*ax.get_legend_handles_labels())}
+fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=5, fontsize=8, bbox_to_anchor=(0.5, 0.0), frameon=False)
+plt.tight_layout(); save(fig, "serpentine_cdf.png"); plt.show()
+""")),
+    ("md", r"""
+## 2. The chosen model on every trajectory
+The network is trained again for every flight, the hyperparameters are always those of the serpentine.
+"""),
+    ("code", when("len(CHOSEN)", "no final model yet", r"""
+T2 = table(CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False]), "trajectories.csv")
+""")),
+    ("code", when("len(CHOSEN)", "no final model yet", r"""
+ss = list(dict.fromkeys(T2["scene"]))
+fig, axes = plt.subplots(1, len(ss), figsize=(5.4 * len(ss), 4.4), squeeze=False)
+for ax, s in zip(axes[0], ss):
+    t = T2[T2["scene"] == s].reset_index(drop=True)
+    x = np.arange(len(t))
+    ax.vlines(x - 0.12, t["median"], t["p90"], color="#0072b2", lw=2)
+    ax.plot(x - 0.12, t["median"], "o", color="#0072b2", label="chosen model, median (line up to p90)")
+    if "MUSIC4_median" in t:
+        ax.vlines(x + 0.12, t["MUSIC4_median"], t["MUSIC4_p90"], color="0.45", lw=2)
+        ax.plot(x + 0.12, t["MUSIC4_median"], "s", color="0.45", label="MUSIC4, localized sources only")
+        for i, v in zip(x, t["localized"]):
+            if np.isfinite(v):
+                ax.annotate(f"{100 * v:.0f}%", (i, 0.01), xycoords=("data", "axes fraction"), ha="center", fontsize=7, color="0.35")
+    ax.set_xticks(x, [f"{f} ({w})" for f, w in zip(t["flight"], t["waypoints"])], rotation=45, ha="right", fontsize=8)
+    ax.set(yscale="log", title=f"{s}, {t['model'][0]}"); plain_log(ax.yaxis); ax.grid(True, which="both", axis="y", alpha=0.3)
+axes[0, 0].set_ylabel("3D error [m]")
+hl = {l: a for ax in axes[0] for a, l in zip(*ax.get_legend_handles_labels())}
+fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=2, fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
+fig.suptitle("In brackets the waypoints; at the bottom the share of the sources that MUSIC4 localizes", x=0.01, ha="left", fontsize=10)
+plt.tight_layout(); save(fig, "trajectories.png"); plt.show()
+""")),
+    ("md", r"""
+## 3. Error distribution on every trajectory
+Solid: chosen model. Dotted: MUSIC4 on the same trajectory, which stops below 1 when some sources are not localized.
+"""),
+    ("code", when("len(CHOSEN)", "no final model yet", r"""
+for s in dict.fromkeys(CHOSEN["scene"]):
+    t = CHOSEN[CHOSEN["scene"] == s].sort_values(["main", "W"], ascending=[False, False])
+    c = min(5, len(t)); n = int(np.ceil(len(t) / c))
+    fig, axes = plt.subplots(n, c, figsize=(3.3 * c, 3.0 * n), squeeze=False, sharex=True, sharey=True)
+    for ax in axes.flat[len(t):]:
+        ax.set_axis_off()
+    for ax, (_, r) in zip(axes.flat, t.iterrows()):
+        e = np.sort(errors(r["folder"]).values)
+        ax.plot(e, np.arange(1, len(e) + 1) / len(e), color="#0072b2", lw=1.8)
+        if r["music"] is not None:
+            m = np.sort(r["music"][1].dropna().values)
+            ax.plot(m, np.arange(1, len(m) + 1) / len(r["music"][1]), color="k", ls=":", lw=1.6)
+        ax.set(xscale="log", ylim=(0, 1)); ax.set_title(f"{r['flight']} ({r['W']})", fontsize=10); plain_log(ax.xaxis)
+        ax.grid(True, which="both", alpha=0.3); ax.tick_params(labelsize=7)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("share of the sources", fontsize=8)
+    fig.supxlabel("3D error [m]", fontsize=9)
+    fig.suptitle(f"{s}, {t['model'].iloc[0]}", x=0.01, ha="left")
+    plt.tight_layout(); save(fig, f"cdf_{s}.png"); plt.show()
+""")),
+]
+
+nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={}, source=t.strip("\n"),
+                     **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
+      "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                   "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
+Path(__file__).resolve().parents[1].joinpath("07_results.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"07_results written, {len(CELLS)} cells")

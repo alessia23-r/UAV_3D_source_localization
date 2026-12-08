@@ -29,7 +29,9 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
 
 import numpy as np
 import optuna
@@ -93,6 +95,21 @@ def config(tun, scenario, pipeline, head, params):
     return dict(cfg, pipeline=pipeline, waypoints=tun["waypoints"][scenario], eval_set="val")
 
 
+def mean_links(data):
+    """Mean number of usable waypoints of the train and val sources that the drone hears."""
+    n = data["mask"][np.r_[data["split"]["train"], data["split"]["val"]]].sum(1)
+    return float(n[n > 0].mean())
+
+
+def measure(cfg, data, Z, net, info, cost, device):
+    """Errors on the val sources and everything about the complexity, after the training."""
+    mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
+    met, err = train.evaluate(Z, data["pos"], data["split"], data["mask"], cfg, device)
+    met.update(info, **cost, step_ms=1000 * info["train_s"] / cfg["train"]["steps"], mem_gb=mem,
+               infer_ms=inference_ms(net, data["X"].shape[2], data["mask"].shape[1], device))
+    return met, dict(err, keep=data["keep"])
+
+
 def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
     """One trial: data from train.load, out the folder of the study. Returns the median 3D error [m]."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -101,9 +118,7 @@ def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
     out = out / f"trial_{trial.number:03d}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(dict(cfg, scenario=scenario, name=out.name), indent=2))
-    seen = np.r_[split["train"], split["val"]]                        # usable waypoints per source, without the test ones
-    links = mask[seen].sum(1)
-    cost = network_cost(cfg, X.shape[2], mask.shape[1], float(links[links > 0].mean()))
+    cost = network_cost(cfg, X.shape[2], mask.shape[1], mean_links(data))
     for k, v in cost.items():                                         # known before the training: saved for every trial
         trial.set_user_attr(k, v)
     one_draw = merge(cfg, {"calib": {"draws": 1}})
@@ -132,11 +147,8 @@ def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
         raise optuna.TrialPruned("not enough GPU memory")             # for the sampler it is a bad trial, not a missing one
     if not np.isfinite(Z).all():
         raise optuna.TrialPruned("the training diverged")
-    mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
-    met, err = train.evaluate(Z, pos, split, mask, cfg, device)
-    met.update(info, **cost, step_ms=1000 * info["train_s"] / cfg["train"]["steps"], mem_gb=mem,
-               infer_ms=inference_ms(net, X.shape[2], mask.shape[1], device))
-    train.save(out, met, dict(err, keep=data["keep"]), Z, net)
+    met, err = measure(cfg, data, Z, net, info, cost, device)
+    train.save(out, met, err, Z, net)
     for k, v in met.items():
         trial.set_user_attr(k, v)
     log(f"trial {trial.number}: median {met['median']:.2f}  p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  |  "
@@ -219,6 +231,37 @@ def report(study, out):
               f"{b.user_attrs['params'] / 1e6:.2f} M parameters\n{json.dumps(b.params, indent=2)}")
 
 
+def run_jobs(jobs, module):
+    """Processes `python -m module <arguments>`, one at a time on every visible GPU.
+    jobs: (name, arguments, log file). Returns how many failed."""
+    gpus, free = visible_gpus(), Queue()
+    for g in gpus or [None]:
+        free.put(g)
+
+    def job(name, args, log):
+        g = free.get()
+        try:
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES=g) if g is not None else None
+            with open(log, "w") as f:
+                bad = subprocess.call([sys.executable, "-m", module, *map(str, args)], cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+            print(f"{name}: " + (f"ERROR, see {log}" if bad else "done"), flush=True)
+            return bool(bad)
+        finally:
+            free.put(g)
+
+    with ThreadPoolExecutor(max(1, len(gpus))) as pool:
+        return sum(pool.map(lambda j: job(*j), jobs))
+
+
+def short(folder):
+    return folder.relative_to(ROOT) if folder.is_relative_to(ROOT) else folder
+
+
+def visible_gpus():
+    return [g for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g] or \
+        [str(i) for i in range(torch.cuda.device_count())]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", required=True)
@@ -246,8 +289,7 @@ def main():
         work(out, tun, train.load(a.scenario, cfg), a.scenario, a.pipeline, a.head, a.worker, a.workers)
         return
     out.mkdir(parents=True, exist_ok=True)
-    gpus = [g for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g] or \
-        [str(i) for i in range(torch.cuda.device_count())]
+    gpus = visible_gpus()
     workers = a.workers or max(1, len(gpus))
     try:
         with locked(out / "study.lock", wait=False) as lock:

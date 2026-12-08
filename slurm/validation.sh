@@ -1,0 +1,27 @@
+#!/bin/bash
+#SBATCH --job-name=validation
+#SBATCH --partition=intel-h100
+#SBATCH --nodes=1
+#SBATCH --gres=gpu:4
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH --time=7-00:00:00
+#SBATCH --output=results/logs/slurm_%x_%A_%a.out
+# After the tuning, for the best trial of a study: choice of the calibration network, then cross validation (a fold per GPU).
+#     sbatch slurm/validation.sh rural_lawn feat gru              one model
+#     sbatch --array=0-7 slurm/validation.sh rural_lawn           the 8 models, one node each (same order as tuning.sh)
+#     sbatch slurm/validation.sh rural_lawn                       all the models of the scenario on one node
+# The same command again goes on after a stop.
+set -euo pipefail
+source slurm/env.sh
+SC=${1:?scenario}
+WHICH=(--best --scenario "$SC")
+if [ $# -ge 3 ]; then
+  WHICH+=(--model "$2_$3")
+elif [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then
+  ALL=(feat_gru feat_mlp feat_lstm feat_tf csi_gru csi_mlp csi_lstm csi_tf)
+  WHICH+=(--model "${ALL[$SLURM_ARRAY_TASK_ID]}")
+fi
+echo "${WHICH[@]}"
+python -m src.charting.common.calib_tuning "${WHICH[@]}"
+python -m src.charting.common.crossval "${WHICH[@]}"

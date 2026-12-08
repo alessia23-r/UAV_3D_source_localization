@@ -57,7 +57,7 @@ Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/01_thre
 
 Tests: `python -m pytest -q tests` (layouts of the circle datasets rebuilt exactly, csi input invariant to the start time and phase of the transmission,
 triplets, model shapes of both pipelines, a short training run of both). Notebooks: `00_scenes` (scenes and layouts, top views and 3D), `01_threshold` (audibility threshold of the receiver,
-Algorithm 1), `02_received` (usable links, lag, SNR), `04_tuning` (studies of the hyperparameter tuning, also while they run); in `notebooks/preliminary/` the screening before Optuna: `preliminary_chart_maps` (charts and error maps), `preliminary_results`
+Algorithm 1), `02_received` (usable links, lag, SNR), `03_chart_maps` (charts and error maps of the final models), `04_tuning` (studies of the hyperparameter tuning, also while they run), `05_validation` (calibration network, cross validation, which models are really better), `06_complexity` (error against parameters and operations), `07_results` (final results on the test sources, every trajectory, against MUSIC4); in `notebooks/preliminary/` the screening before Optuna: `preliminary_chart_maps` (charts and error maps), `preliminary_results`
 (MUSIC4 and charting results, half circle) and `preliminary_models` (architectures, quality against cost). Every
 notebook is written by its generator in `notebooks/make/`.
 
@@ -66,6 +66,9 @@ On CARA (SLURM) the long jobs are in `slurm/`, to launch from the repo root; the
     sbatch --array=0-4 slurm/raytracing.sh rural_lawn      # 5 nodes with 4 GPUs
     sbatch slurm/receiver.sh rural_lawn                    # links, receiver, MUSIC4, inputs of the tuning
     sbatch --array=0-7 slurm/tuning.sh rural_lawn          # the 8 studies (csi and feat, 4 heads), one node each
+    sbatch --array=0-7 slurm/validation.sh rural_lawn      # best trial of each study: calibration network, cross validation
+    sbatch --array=0-7 slurm/complexity.sh rural_lawn      # the same networks 4 times and 2 times smaller, and 2 times larger
+    sbatch slurm/final.sh rural --all-models               # final models, every trajectory, test sources
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt

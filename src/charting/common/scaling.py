@@ -1,0 +1,99 @@
+"""
+Study on the complexity: the network of a model already chosen, made narrower or wider with everything else unchanged
+(layers, kernel, learning rate, batch, steps, loss, calibration network), so only its size can change the error.
+
+    python -m src.charting.common.scaling results/charting/plain_circle/feat/half_array_gru_M_s0       one or more runs
+    python -m src.charting.common.scaling --best [--scenario rural_lawn] [--model feat_gru]            the best trials
+
+A factor multiplies the filters of the encoder, the summary of a waypoint and the width of the head (mlp neurons, gru and
+lstm memory, Transformer width, rounded to a multiple of its attention heads). Factor 1 is the run itself. The errors are on
+the val sources, as in the tuning. One network at a time on every visible GPU; the same command again does only what is missing.
+
+Output in <run>/size_<factor>/: the same files as a trial of the tuning. --test: only factor 0.25 with 100 steps, in
+<run>/size_test/, to see that everything works.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from src.charting.common import train
+from src.charting.common.blocks import sizes
+from src.charting.common.calib_tuning import best_folders
+from src.charting.common.complexity import network_cost
+from src.charting.common.tuning import mean_links, measure, run_jobs, short, visible_gpus
+
+FACTORS = (0.25, 0.5, 2)
+WIDTH = dict(mlp="hh", gru="hg", lstm="hg", tf="dm")                   # width of every head
+
+
+def scaled(cfg, factor):
+    """Config of the same network with its widths multiplied by the factor."""
+    m = cfg["model"]
+    sz = sizes(m["size"], m.get("dims"))
+    dims = {k: max(1, round(sz[k] * factor)) for k in ("nf", "ro", WIDTH[m["head"]])}
+    if m["head"] == "tf":
+        dims["dm"] = max(1, round(sz["dm"] * factor / sz["th"])) * sz["th"]
+    return train.merge(cfg, {"model": {"dims": {**(m.get("dims") or {}), **dims}}})
+
+
+def one_size(cfg, data, out, device=None):
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    out.mkdir(exist_ok=True)
+    (out / "config.json").write_text(json.dumps(cfg, indent=2))
+    cost = network_cost(cfg, data["X"].shape[2], data["mask"].shape[1], mean_links(data))
+    log = train.Log(out / "log.txt")
+    if device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    Z, net, info = train.fit(cfg, data["X"], data["mask"], data["pos"], data["split"], log, device, data["cols"], scale=data["scale"])
+    if not np.isfinite(Z).all():
+        raise RuntimeError("the training diverged")
+    met, err = measure(cfg, data, Z, net, info, cost, device)
+    train.save(out, met, err, Z, net)
+    log(f"median {met['median']:.2f}  p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  |  {met['params'] / 1e6:.2f} M parameters, "
+        f"{met['flops_max'] / 1e9:.2f} GFLOP per source  |  {met['train_s']:.0f} s")
+    return met
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("runs", nargs="*", type=Path)
+    ap.add_argument("--best", action="store_true", help="best trial of every study of the tuning")
+    ap.add_argument("--scenario", default=None, help="with --best: only this scenario")
+    ap.add_argument("--model", default=None, help="with --best: only this model, e.g. feat_gru")
+    ap.add_argument("--test", action="store_true", help="only factor 0.25 with 100 steps")
+    ap.add_argument("--factor", type=float, default=None, help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    folder = lambda r, f: r / ("size_test" if a.test else f"size_{f:g}")                    # noqa: E731
+    if a.factor is not None:                                          # one job, started below
+        cfg = json.loads((a.runs[0] / "config.json").read_text())
+        if cfg["eval_set"] != "val":
+            raise ValueError(f"{a.runs[0]}: the model was trained with the val sources")
+        cfg = scaled(cfg, a.factor)
+        if a.test:
+            cfg["train"]["steps"] = 100
+        one_size(cfg, train.load(cfg["scenario"], cfg), folder(a.runs[0], a.factor))
+        return
+    runs = [r.resolve() for r in a.runs + (best_folders(a.scenario, a.model) if a.best else [])]
+    if not runs:
+        raise SystemExit("no run: give the folders, or --best after the tuning")
+    todo = [(r, f) for r in runs for f in ((0.25,) if a.test else FACTORS) if not (folder(r, f) / "metrics.json").exists()]
+    print(f"{len(runs)} models, {len(todo)} networks to train, GPU {visible_gpus() or 'none'}", flush=True)
+    for r, f in todo:
+        folder(r, f).mkdir(exist_ok=True)
+    bad = run_jobs([(f"{short(r)} x {f:g}", [r, "--factor", f, *(["--test"] if a.test else [])], folder(r, f) / "job.out")
+                    for r, f in todo], "src.charting.common.scaling")
+    for r in runs:
+        for f in (0.25,) if a.test else FACTORS:
+            p = folder(r, f) / "metrics.json"
+            if p.exists():
+                m = json.loads(p.read_text())
+                print(f"{short(r)} x {f:g}: median {m['median']:.2f} m, {m['params'] / 1e6:.2f} M parameters, {m['flops_max'] / 1e9:.2f} GFLOP")
+    if bad:
+        raise SystemExit("some networks failed (the largest ones may not fit in the GPU): the same command tries them again")
+
+
+if __name__ == "__main__":
+    main()

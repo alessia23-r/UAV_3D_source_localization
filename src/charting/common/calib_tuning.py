@@ -120,11 +120,11 @@ def tune(folder, rules, device="cpu"):
           f"[{ci[0]:+.3f}, {ci[1]:+.3f}]: {verdict}  [{time.time() - t0:.0f} s]", flush=True)
 
 
-def best_folders(scenario=None, root=ROOT / "results" / "optuna"):
-    """Folder of the best completed trial of every study."""
+def best_folders(scenario=None, model=None, root=ROOT / "results" / "optuna"):
+    """Folder of the best completed trial of every study (model: only <pipeline>_<head>)."""
     out = []
     for study in sorted(p.parent for p in root.glob("*/*/study.log")):
-        if scenario in (None, study.parent.name):
+        if scenario in (None, study.parent.name) and model in (None, study.name):
             m = [(json.loads(f.read_text())["median"], f.parent) for f in study.glob("trial_*/metrics.json")]
             out += [min(m)[1]] if m else []
     return out
@@ -135,10 +135,11 @@ def main():
     ap.add_argument("runs", nargs="*", type=Path)
     ap.add_argument("--best", action="store_true", help="best trial of every study of the tuning")
     ap.add_argument("--scenario", default=None, help="with --best: only this scenario")
+    ap.add_argument("--model", default=None, help="with --best: only this model, e.g. feat_gru")
     ap.add_argument("--force", action="store_true", help="also the runs already done")
     a = ap.parse_args()
     rules = {k: v for k, v in json.loads(GRID.read_text()).items() if not k.startswith("_")}
-    folders = a.runs + (best_folders(a.scenario) if a.best else [])
+    folders = a.runs + (best_folders(a.scenario, a.model) if a.best else [])
     if not folders:
         raise SystemExit("no run: give the folders, or --best after the tuning")
     for f in folders:
