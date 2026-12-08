@@ -1,7 +1,15 @@
 """
 Building blocks shared by the network of both pipelines.
 
-Sizes (config model.size): S, M, L; M is the model of 01/12.
+Sizes (config model.size): S, M, L; M is the model of 01/12. Single values can be changed with config model.dims,
+e.g. {"nf": 64, "gl": 2} (the tuning does this):
+    nf  filters of the convolutions         ro  summary of one waypoint          kt  kernel along the delay (odd)
+    hh  mlp head, neurons of layer 1        nl  mlp head, linear layers (2, 3, 4)
+    hg  gru and lstm, memory per direction  gl  gru and lstm, layers
+    dm, tl, th  Transformer width (a multiple of th), layers, attention heads
+    pool  Transformer output: cls or mean (over the usable waypoints)
+    act   relu or gelu everywhere (None: relu, gelu in the Transformer)
+    drop  dropout, only in the head (None: 0, 0.1 in the Transformer)
 Heads, across the W row summaries (one per waypoint, in the flight order):
     mlp   concatenation in the waypoint order + mask -> MLP
     tf    Transformer, one token per waypoint + learned waypoint embedding, CLS token, masked
@@ -19,19 +27,44 @@ SIZES = {
 }
 
 
+COMMON = dict(kt=5, nl=3, gl=1, pool="cls", act=None, drop=None)
+ACT = dict(relu=nn.ReLU, gelu=nn.GELU)
+
+
+def sizes(size, dims=None):
+    """Values of a size with the changes of model.dims."""
+    sz = dict(SIZES[size], **COMMON)
+    unknown = set(dims or {}) - set(sz)
+    if unknown:
+        raise ValueError(f"model.dims: unknown {sorted(unknown)}, expected some of {sorted(sz)}")
+    return dict(sz, **(dims or {}))
+
+
+def act(sz, default="relu"):
+    return ACT[sz["act"] or default]()
+
+
+def drop(sz):
+    """Dropout layer of a head, none when it is off."""
+    return [nn.Dropout(sz["drop"])] if sz["drop"] else []
+
+
 def n_params(net):
     return sum(p.numel() for p in net.parameters())
 
 
-def per_row(enc, x):
-    """The same encoder on every row: (b, W, d) -> (b, W, ro)."""
-    b, w, d = x.shape
-    return enc(x.reshape(b * w, d)).view(b, w, -1)
+def per_row(enc, x, mk):
+    """The same encoder on every usable row (mk > 0), zeros on the others: (b, W, d) -> (b, W, ro)."""
+    u = mk > 0
+    r = enc(x[u])
+    out = r.new_zeros((*mk.shape, r.shape[-1]))
+    out[u] = r
+    return out
 
 
 def mlp_rows(din, sz):
-    return nn.Sequential(nn.Linear(din, sz["rh"]), nn.ReLU(), nn.LayerNorm(sz["rh"]),
-                         nn.Linear(sz["rh"], sz["ro"]), nn.ReLU())
+    return nn.Sequential(nn.Linear(din, sz["rh"]), act(sz), nn.LayerNorm(sz["rh"]),
+                         nn.Linear(sz["rh"], sz["ro"]), act(sz))
 
 
 class ArrayRows(nn.Module):
@@ -39,13 +72,13 @@ class ArrayRows(nn.Module):
     def __init__(self, ch, nt, sz):
         super().__init__()
         self.ch, self.nt = ch, nt
-        nf = sz["nf"]
+        nf, k, p = sz["nf"], (3, 3, sz["kt"]), (1, 1, sz["kt"] // 2)
         self.c = nn.Sequential(
-            nn.Conv3d(ch, nf, (3, 3, 5), padding=(1, 1, 2)), nn.ReLU(),
-            nn.Conv3d(nf, nf, (3, 3, 5), stride=(1, 1, 2), padding=(1, 1, 2)), nn.ReLU(),
-            nn.Conv3d(nf, nf, (3, 3, 5), stride=(2, 2, 2), padding=(1, 1, 2)), nn.ReLU())
+            nn.Conv3d(ch, nf, k, padding=p), act(sz),
+            nn.Conv3d(nf, nf, k, stride=(1, 1, 2), padding=p), act(sz),
+            nn.Conv3d(nf, nf, k, stride=(2, 2, 2), padding=p), act(sz))
         n_out = self.c(torch.zeros(1, ch, 4, 4, nt)).numel()
-        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), nn.ReLU())
+        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), act(sz))
 
     def forward(self, v):
         return self.o(self.c(v.view(len(v), self.ch, 4, 4, self.nt)).flatten(1))
@@ -56,24 +89,28 @@ class Conv1dRows(nn.Module):
     def __init__(self, ch, nt, sz):
         super().__init__()
         self.ch, self.nt = ch, nt
-        nf = sz["nf"]
+        nf, k, p = sz["nf"], sz["kt"], sz["kt"] // 2
         self.c = nn.Sequential(
-            nn.Conv1d(ch, nf, 5, padding=2, padding_mode="circular"), nn.ReLU(),
-            nn.Conv1d(nf, nf, 5, stride=2, padding=2, padding_mode="circular"), nn.ReLU(),
-            nn.Conv1d(nf, nf, 5, stride=2, padding=2, padding_mode="circular"), nn.ReLU())
+            nn.Conv1d(ch, nf, k, padding=p, padding_mode="circular"), act(sz),
+            nn.Conv1d(nf, nf, k, stride=2, padding=p, padding_mode="circular"), act(sz),
+            nn.Conv1d(nf, nf, k, stride=2, padding=p, padding_mode="circular"), act(sz))
         n_out = self.c(torch.zeros(1, ch, nt)).numel()
-        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), nn.ReLU())
+        self.o = nn.Sequential(nn.Linear(n_out, sz["ro"]), act(sz))
 
     def forward(self, v):
         return self.o(self.c(v.view(len(v), self.ch, self.nt)).flatten(1))
 
 
 class MlpHead(nn.Module):
+    """Hidden layers: hh (nl 2), hh and hh/4 (nl 3), hh, hh/2 and hh/4 (nl 4)."""
     def __init__(self, W, sz, odim):
         super().__init__()
-        self.f = nn.Sequential(nn.Linear(W * sz["ro"] + W, sz["hh"]), nn.ReLU(), nn.BatchNorm1d(sz["hh"]),
-                               nn.Linear(sz["hh"], sz["h2"]), nn.ReLU(), nn.BatchNorm1d(sz["h2"]),
-                               nn.Linear(sz["h2"], odim))
+        hh = sz["hh"]
+        layers, d = [], W * sz["ro"] + W
+        for h in {2: [hh], 3: [hh, hh // 4], 4: [hh, hh // 2, hh // 4]}[sz["nl"]]:
+            layers += [nn.Linear(d, h), act(sz), nn.BatchNorm1d(h), *drop(sz)]
+            d = h
+        self.f = nn.Sequential(*layers, nn.Linear(d, odim))
 
     def forward(self, r, mk):
         return self.f(torch.cat([r.flatten(1), mk], 1))
@@ -82,19 +119,24 @@ class MlpHead(nn.Module):
 class TfHead(nn.Module):
     def __init__(self, W, sz, odim):
         super().__init__()
-        dm = sz["dm"]
+        dm, p = sz["dm"], 0.1 if sz["drop"] is None else sz["drop"]
+        self.pool = sz["pool"]
+        assert self.pool in ("cls", "mean"), self.pool
         self.U = nn.Linear(sz["ro"], dm)
         self.uw = nn.Parameter(0.02 * torch.randn(1, W, dm))
         self.cls = nn.Parameter(0.02 * torch.randn(1, 1, dm))
-        layer = nn.TransformerEncoderLayer(dm, sz["th"], 2 * dm, 0.1, activation="gelu", batch_first=True,
+        layer = nn.TransformerEncoderLayer(dm, sz["th"], 2 * dm, p, activation=sz["act"] or "gelu", batch_first=True,
                                            norm_first=True)
         self.tf = nn.TransformerEncoder(layer, sz["tl"], enable_nested_tensor=False)
-        self.out = nn.Sequential(nn.LayerNorm(dm), nn.Linear(dm, dm), nn.GELU(), nn.Linear(dm, odim))
+        self.out = nn.Sequential(nn.LayerNorm(dm), nn.Linear(dm, dm), act(sz, "gelu"), nn.Linear(dm, odim))
 
     def forward(self, r, mk):
         t = torch.cat([self.cls.expand(len(r), -1, -1), self.U(r) + self.uw], 1)
         pad = torch.cat([torch.zeros_like(mk[:, :1]), 1 - mk], 1) > 0.5          # True = ignore
-        return self.out(self.tf(t, src_key_padding_mask=pad)[:, 0])
+        h = self.tf(t, src_key_padding_mask=pad)
+        if self.pool == "cls":
+            return self.out(h[:, 0])
+        return self.out((h[:, 1:] * mk[..., None]).sum(1) / mk.sum(1, keepdim=True).clamp(min=1))
 
 
 class CnnHead(nn.Module):
@@ -102,9 +144,9 @@ class CnnHead(nn.Module):
     def __init__(self, W, sz, odim):
         super().__init__()
         nf = sz["nf"] * 2
-        self.c = nn.Sequential(nn.Conv1d(sz["ro"] + 1, nf, 3, padding=1, padding_mode="circular"), nn.ReLU(),
-                               nn.Conv1d(nf, nf, 3, padding=1, padding_mode="circular"), nn.ReLU())
-        self.o = nn.Sequential(nn.Linear(nf * W, sz["h2"]), nn.ReLU(), nn.Linear(sz["h2"], odim))
+        self.c = nn.Sequential(nn.Conv1d(sz["ro"] + 1, nf, 3, padding=1, padding_mode="circular"), act(sz),
+                               nn.Conv1d(nf, nf, 3, padding=1, padding_mode="circular"), act(sz))
+        self.o = nn.Sequential(nn.Linear(nf * W, sz["h2"]), act(sz), *drop(sz), nn.Linear(sz["h2"], odim))
 
     def forward(self, r, mk):
         x = torch.cat([r, mk[..., None]], 2).transpose(1, 2)                      # (b, ro + 1, W)
@@ -112,25 +154,23 @@ class CnnHead(nn.Module):
 
 
 class GruHead(nn.Module):
+    RNN = nn.GRU
+
     def __init__(self, W, sz, odim):
         super().__init__()
-        self.g = nn.GRU(sz["ro"] + 1, sz["hg"], batch_first=True, bidirectional=True)
-        self.o = nn.Sequential(nn.Linear(2 * sz["hg"], sz["h2"]), nn.ReLU(), nn.Linear(sz["h2"], odim))
+        hg, gl = sz["hg"], sz["gl"]
+        self.g = self.RNN(sz["ro"] + 1, hg, gl, batch_first=True, bidirectional=True,
+                          dropout=(sz["drop"] or 0.0) if gl > 1 else 0.0)                # between the layers
+        self.o = nn.Sequential(nn.Linear(2 * hg, hg), act(sz), *drop(sz), nn.Linear(hg, odim))
 
     def forward(self, r, mk):
         _, h = self.g(torch.cat([r, mk[..., None]], 2))
-        return self.o(torch.cat([h[0], h[1]], 1))
+        h = h[0] if isinstance(h, tuple) else h                                          # lstm: (h, c)
+        return self.o(torch.cat([h[-2], h[-1]], 1))                                      # last layer, both directions
 
 
-class LstmHead(nn.Module):
-    def __init__(self, W, sz, odim):
-        super().__init__()
-        self.g = nn.LSTM(sz["ro"] + 1, sz["hg"], batch_first=True, bidirectional=True)
-        self.o = nn.Sequential(nn.Linear(2 * sz["hg"], sz["h2"]), nn.ReLU(), nn.Linear(sz["h2"], odim))
-
-    def forward(self, r, mk):
-        _, (h, _) = self.g(torch.cat([r, mk[..., None]], 2))
-        return self.o(torch.cat([h[0], h[1]], 1))
+class LstmHead(GruHead):
+    RNN = nn.LSTM
 
 
 HEADS = dict(mlp=MlpHead, tf=TfHead, cnn=CnnHead, gru=GruHead, lstm=LstmHead)

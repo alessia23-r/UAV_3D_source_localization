@@ -3,7 +3,7 @@ Networks of the feat pipeline: two branches, covariance and ADP, each with its r
 across the waypoints (src/charting/common/blocks.py); the two branch charts are fused into z in R^odim and
 also returned, for the auxiliary loss terms (loss.aux). The network never sees the drone or source positions.
 
-Row encoders (model.row), the same weights on every row, rows of non usable waypoints zeroed after it:
+Row encoders (model.row), the same weights on every row, only on the usable waypoints, zeros on the others:
     mlp     Linear -> ReLU -> LayerNorm -> Linear -> ReLU, on each feature
     linear  one Linear on each feature (token projection of a pure Transformer: row linear + head tf)
     cnn     covariance as a 2 x 16 x 16 image (real, imaginary; Hermitian rebuilt), 2D convolutions;
@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from src.charting.common.blocks import SIZES, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
+from src.charting.common.blocks import act, sizes, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
 
 N_ANT, N_COV = 16, 256
 IU16 = np.triu_indices(N_ANT, 1)
@@ -27,10 +27,10 @@ class CovRows(nn.Module):
     def __init__(self, sz):
         super().__init__()
         nf = sz["nf"]
-        self.c = nn.Sequential(nn.Conv2d(2, nf, 3, padding=1), nn.ReLU(),
-                               nn.Conv2d(nf, nf, 3, stride=2, padding=1), nn.ReLU(),
-                               nn.Conv2d(nf, nf, 3, stride=2, padding=1), nn.ReLU())
-        self.o = nn.Sequential(nn.Flatten(), nn.Linear(nf * 16, sz["ro"]), nn.ReLU())
+        self.c = nn.Sequential(nn.Conv2d(2, nf, 3, padding=1), act(sz),
+                               nn.Conv2d(nf, nf, 3, stride=2, padding=1), act(sz),
+                               nn.Conv2d(nf, nf, 3, stride=2, padding=1), act(sz))
+        self.o = nn.Sequential(nn.Flatten(), nn.Linear(nf * 16, sz["ro"]), act(sz))
         self.register_buffer("iu0", torch.tensor(IU16[0]))
         self.register_buffer("iu1", torch.tensor(IU16[1]))
 
@@ -49,9 +49,9 @@ class CovRows(nn.Module):
 
 class Net(nn.Module):
     """forward(x (b, W, D), mk (b, W)) -> z (b, odim), [z_cov, z_adp], [row summaries cov, adp]."""
-    def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False):
+    def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False, dims=None):
         super().__init__()
-        sz = SIZES[size]
+        sz = sizes(size, dims)
         n_adp = D - N_COV
         if row == "cnn":
             self.rows_cov, self.rows_adp = CovRows(sz), Conv1dRows(N_ANT, n_adp // N_ANT, sz)
@@ -70,11 +70,11 @@ class Net(nn.Module):
             self.head_adp = HEADS[head](W, dict(sz, ro=n_adp), odim)
         else:
             self.head_cov, self.head_adp = HEADS[head](W, sz, odim), HEADS[head](W, sz, odim)
-        self.fusion = nn.Sequential(nn.Linear(2 * odim, 64), nn.ReLU(), nn.Linear(64, odim))
+        self.fusion = nn.Sequential(nn.Linear(2 * odim, 64), act(sz), nn.Linear(64, odim))
         self.link = LinkHead(W, 2 * sz["ro"], odim) if link_head else None
 
     def forward(self, x, mk):
-        rc = per_row(self.rows_cov, x[..., :N_COV]) * mk[..., None]
-        ra = per_row(self.rows_adp, x[..., N_COV:]) * mk[..., None]
+        rc = per_row(self.rows_cov, x[..., :N_COV], mk)
+        ra = per_row(self.rows_adp, x[..., N_COV:], mk)
         zc, za = self.head_cov(rc, mk), self.head_adp(ra, mk)
         return self.fusion(torch.cat([zc, za], 1)), [zc, za], [rc, ra]

@@ -108,9 +108,26 @@ def to_device(X, mask, mu, sd, device, keep, chunk=1024):
     return Xg
 
 
-def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None):
+def optimizer(net, lr, wd):
+    """AdamW; the weight decay acts only on the weights, not on biases, normalisation layers and learned tokens."""
+    decay = [p for n, p in net.named_parameters() if p.ndim > 1 and n.split(".")[-1] not in ("uw", "cls")]
+    ids = {id(p) for p in decay}
+    rest = [p for p in net.parameters() if id(p) not in ids]
+    return torch.optim.AdamW([dict(params=decay, weight_decay=wd), dict(params=rest, weight_decay=0.0)], lr=lr)
+
+
+def chart(net, Xg, Mg, chunk=512):
+    """Chart point of every source (S, odim)."""
+    net.eval()
+    with torch.no_grad():
+        return torch.cat([net(Xg[i:i + chunk].float(), Mg[i:i + chunk])[0] for i in range(0, len(Xg), chunk)]).cpu().numpy()
+
+
+def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None):
     """Core of a run, without files: returns the chart Z, the network and training info.
-    X (S, W_all, D) has every waypoint; mask (S, W) only the kept ones, keep their columns in X (None: all)."""
+    X (S, W_all, D) has every waypoint; mask (S, W) only the kept ones, keep their columns in X (None: all).
+    After each share of the steps in checks (e.g. 0.5, 0.75) on_check(share, Z) gets the chart so far; it may raise to
+    stop the run (pruning). A check does not change the training, and its time is not counted in train_s."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     tc, lc, mc = cfg["train"], cfg["loss"], cfg["model"]
     torch.manual_seed(tc["seed"])
@@ -124,9 +141,12 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None):
     Mg = torch.from_numpy(mask).float().to(device)
     trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
     _, models = pipeline_modules(cfg["pipeline"])
-    net = models.Net(D, W, mc["row"], mc["head"], mc["size"], mc["odim"], link_head=lc["mv"] > 0).to(device)
-    opt = torch.optim.Adam(net.parameters(), lr=tc["lr"])
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tc["lr"], total_steps=tc["steps"], pct_start=tc["warmup"])
+    net = models.Net(D, W, mc["row"], mc["head"], mc["size"], mc["odim"], link_head=lc["mv"] > 0,
+                     dims=mc.get("dims")).to(device)
+    opt = optimizer(net, tc["lr"], tc.get("wd", 0.0))
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tc["lr"], total_steps=tc["steps"],
+                                                pct_start=float(tc["warmup"]))
+    check_at = {round(f * tc["steps"]): f for f in checks}
     log(f"pipeline {cfg['pipeline']}, input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
         f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
     t0 = time.time()
@@ -157,10 +177,13 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None):
         if step % 1000 == 0 or step == tc["steps"] - 1:
             log(f"  step {step:6d}  loss {loss.item():.4f}  " + "  ".join(f"{k} {v:.4f}" for k, v in parts.items())
                 + f"  active {active:.3f}  [{time.time() - t0:.0f} s]")
-    net.eval()
-    with torch.no_grad():
-        Z = torch.cat([net(Xg[i:i + 2048].float(), Mg[i:i + 2048])[0] for i in range(0, S, 2048)]).cpu().numpy()
-    return Z, net, dict(train_s=time.time() - t0, active_end=active, params=n_params(net))
+        if step + 1 in check_at:
+            t1 = time.time()
+            with torch.random.fork_rng():                             # the calibration sets the seed: keep ours
+                on_check(check_at[step + 1], chart(net, Xg, Mg))
+            t0 += time.time() - t1
+    train_s = time.time() - t0
+    return chart(net, Xg, Mg), net, dict(train_s=train_s, active_end=active, params=n_params(net))
 
 
 def evaluate(Z, pos, split, mask, cfg, device=None):

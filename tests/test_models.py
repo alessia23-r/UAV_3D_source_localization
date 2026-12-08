@@ -46,3 +46,26 @@ def test_masked_rows_do_not_matter(Net, D):
     x2[:, 5:9] = torch.randn(3, 4, D)
     with torch.no_grad():
         assert torch.allclose(net(x, mk)[0], net(x2, mk)[0], atol=1e-5)
+
+
+DIMS = [("mlp", dict(hh=256, nl=2)), ("mlp", dict(hh=1024, nl=4)), ("gru", dict(hg=64, gl=2)), ("lstm", dict(hg=256, gl=1)),
+        ("tf", dict(dm=128, tl=2, pool="mean")), ("tf", dict(dm=384, tl=6, pool="cls"))]
+
+
+@pytest.mark.parametrize("Net,D", [(CSI.Net, D_CSI), (FEAT.Net, D_FEAT)])
+@pytest.mark.parametrize("head,dims", DIMS)
+def test_dims(Net, D, head, dims):
+    """Every value of the tuning: the right shape, finite also for a source without usable waypoints, gradients."""
+    for enc in (dict(nf=16, ro=32, kt=3, act="relu", drop=0.0), dict(nf=64, ro=128, kt=7, act="gelu", drop=0.3)):
+        net = Net(D, W, "array", head, "M", 32, dims={**enc, **dims})
+        mk = mask(4)
+        mk[1] = 0
+        z = net(torch.randn(4, W, D), mk)[0]
+        assert z.shape == (4, 32) and torch.isfinite(z).all()
+        z.pow(2).sum().backward()
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
+
+
+def test_dims_unknown():
+    with pytest.raises(ValueError):
+        CSI.Net(D_CSI, W, "array", "mlp", dims={"filters": 3})

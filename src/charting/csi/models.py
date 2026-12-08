@@ -3,7 +3,7 @@ Networks of the csi pipeline: one branch, row encoder on the whole CSI of every 
 the waypoints (src/charting/common/blocks.py) -> chart point z in R^odim. The network never sees the drone or
 source positions.
 
-Row encoders (model.row), the same weights on every row, rows of non usable waypoints zeroed after it:
+Row encoders (model.row), the same weights on every row, only on the usable waypoints, zeros on the others:
     mlp     Linear -> ReLU -> LayerNorm -> Linear -> ReLU
     linear  one Linear (the token projection of a pure Transformer: row linear + head tf)
     cnn     32 channels (16 antennas x Re/Im) x 124 taps, 3 circular 1D convolutions along the delay
@@ -13,7 +13,7 @@ cnn_mlp, cnn_tf, cnn_gru, array_mlp; every one in size S, M, L.
 """
 import torch.nn as nn
 
-from src.charting.common.blocks import SIZES, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
+from src.charting.common.blocks import sizes, HEADS, LinkHead, ArrayRows, Conv1dRows, mlp_rows, per_row
 
 N_ANT = 16
 
@@ -35,9 +35,9 @@ def row_encoder(kind, D, sz):
 
 class Net(nn.Module):
     """forward(x (b, W, D), mk (b, W)) -> z (b, odim), [z], [row summaries]."""
-    def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False):
+    def __init__(self, D, W, row="cnn", head="mlp", size="M", odim=32, link_head=False, dims=None):
         super().__init__()
-        sz = SIZES[size]
+        sz = sizes(size, dims)
         if row == "none":                                               # flat: head on all W x D numbers
             sz = dict(sz, ro=D)
         self.rows = row_encoder(row, D, sz)
@@ -45,6 +45,6 @@ class Net(nn.Module):
         self.link = LinkHead(W, sz["ro"], odim) if link_head else None
 
     def forward(self, x, mk):
-        r = per_row(self.rows, x) * mk[..., None]
+        r = per_row(self.rows, x, mk)
         z = self.head(r, mk)
         return z, [z], [r]
