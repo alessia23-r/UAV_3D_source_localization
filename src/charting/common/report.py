@@ -10,15 +10,17 @@ FINAL = ROOT / "results" / "final"
 
 
 def final_runs(root=FINAL):
-    """One row per final network: scene, scenario, waypoints, model, chosen (the model chosen for the scene), main (the
-    serpentine of the tuning), W, folder."""
-    rows = []
-    for c in sorted(root.glob("*.json")):
-        ch = json.loads(c.read_text())
-        for f in sorted(root.glob(f"{c.stem}_*/*/*/metrics.json")):
+    """One row per final network: scene, scenario, waypoints, model, chosen (the architecture chosen for all the scenes),
+    supervised (the supervised reference), main (the serpentine of the tuning), W, folder."""
+    f, rows = root / "choice.json", []
+    if not f.exists():
+        return pd.DataFrame()
+    c = json.loads(f.read_text())
+    for scene, ch in c["scenes"].items():
+        for f in sorted(root.glob(f"{scene}_*/*/*/metrics.json")):
             d = f.parent
             sc, wp, m = d.parts[-3:]
-            rows.append(dict(scene=c.stem, scenario=sc, waypoints=wp, model=m.replace("_", " "), chosen=m == ch["model"],
+            rows.append(dict(scene=scene, scenario=sc, waypoints=wp, model=m.replace("_", " "), chosen=m == c["model"], supervised=m.startswith("supervised_"),
                              main=sc.endswith("_lawn") and wp == ch["waypoints"], W=len(np.load(d / "errors.npz")["keep"]), folder=d))
     return pd.DataFrame(rows)
 

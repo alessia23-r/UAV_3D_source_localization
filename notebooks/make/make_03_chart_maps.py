@@ -8,7 +8,7 @@ from pathlib import Path
 CELLS = [
     ("md", r"""
 # 03 Chart maps
-What the charts of the final models look like (`src/charting/common/final.py`): the model chosen for every scene, on every trajectory, next to MUSIC4 on
+What the charts of the final models look like (`src/charting/common/final.py`): the architecture chosen for all the scenes (`choice.py`), on every trajectory, next to MUSIC4 on
 the same test sources and waypoints. Every dot is a source, coloured by its true position in plan (hue = direction from the centre of the sources,
 brightness = distance), so a good chart shows the same rainbow, possibly turned or mirrored.
 

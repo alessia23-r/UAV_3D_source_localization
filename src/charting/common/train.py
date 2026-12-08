@@ -6,7 +6,8 @@ One charting run, for either pipeline:
 
 The config is configs/<pipeline>.json plus the changes. The pipeline gives the input (src/charting/<pipeline>/
 input.py) and the networks (src/charting/<pipeline>/models.py); everything else is common: triplets from the
-true positions, loss, training loop, calibration on the known sources, errors.
+true positions, loss, training loop, calibration on the known sources, errors. With "method": "supervised" in the config the same
+network learns the positions directly (supervised.py).
 
 Output in results/charting/<scenario>/<pipeline>/<name>/:
     config.json    the full config of the run
@@ -14,7 +15,7 @@ Output in results/charting/<scenario>/<pipeline>/<name>/:
                    the chart against the true positions, src/metrics/metrics.py), number of sources, parameters,
                    training time, share of active triplets at the end
     errors.npz     ids of the evaluated sources, 3D / 2D / vertical errors per draw (draws, n), keep (waypoints used)
-    chart.npz      Z (S, odim) of every source
+    chart.npz      Z (S, odim) of every source (supervised: the estimated positions, (S, 3))
     model.pt       weights
     log.txt        what is printed
 The evaluated sources are the `eval_set` sources (val for the screening, test for the final comparison)
@@ -34,6 +35,7 @@ import torch
 from src.charting.common.blocks import n_params
 from src.charting.common.calibrate import calibrate
 from src.charting.common.data import ROOT, load_received
+from src.charting.common import supervised
 from src.charting.common.losses import triplet, multi_view
 from src.charting.common.triplets import TrueTriplets
 from src.common.waypoints import select
@@ -130,7 +132,7 @@ def chart(net, Xg, Mg, chunk=512):
 
 def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None,
         scale=None):
-    """Core of a run, without files: returns the chart Z, the network and training info.
+    """Core of a run, without files: returns the chart Z (supervised: the positions), the network and training info.
     mask (S, W) has only the kept waypoints, keep their columns in X (None: all), scale a factor per source (None: 1).
     After each share of the steps in checks (e.g. 0.5, 0.75) on_check(share, Z) gets the chart so far; it may raise to
     stop the run (pruning). A check does not change the training, and its time is not counted in train_s."""
@@ -145,51 +147,62 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
     mu, sd = standardise(X, mask, train, keep, seed=tc["seed"], scale=scale)
     Xg = to_device(X, mask, mu, sd, device, keep, scale=scale)
     Mg = torch.from_numpy(mask).float().to(device)
-    trip = TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
+    sup = supervised.is_supervised(cfg)
+    trip = supervised.Sources(train, has_input, device, tc["seed"]) if sup else \
+        TrueTriplets(pos, train, has_input, device=device, seed=tc["seed"], **cfg["triplets"])
     _, models = pipeline_modules(cfg["pipeline"])
     net = models.Net(D, W, mc["row"], mc["head"], mc["size"], mc["odim"], link_head=lc["mv"] > 0,
-                     dims=mc.get("dims")).to(device)
+                     dims=mc.get("dims"))
+    if sup:
+        net = supervised.Position(net, 2 if cfg["pipeline"] == "feat" else 1, mc["odim"], pos[trip.ids.cpu().numpy()])
+        true = torch.from_numpy(np.asarray(pos, np.float32)).to(device)
+    net = net.to(device)
     opt = optimizer(net, tc["lr"], tc.get("wd", 0.0))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tc["lr"], total_steps=tc["steps"],
                                                 pct_start=float(tc["warmup"]))
     check_at = {round(f * tc["steps"]): f for f in checks}
-    log(f"pipeline {cfg['pipeline']}, input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
+    log(f"{'supervised, ' if sup else ''}pipeline {cfg['pipeline']}, input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
         f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
     t0 = time.time()
-    active = float("nan")
+    info = {}
     for step in range(tc["steps"]):
         net.train()
-        A, B, C = trip.sample(tc["batch"])
-        n = len(A)
-        idx = torch.cat([A, B, C])
-        mk = Mg[idx]
-        z, zs, rs = net(Xg[idx].float(), mk)
-        loss, act = triplet(z, n, lc["margin"], lc["kind"])
-        parts = {"tri": loss.item()}
-        if len(zs) > 1 and lc["aux"] > 0:
-            for k, zb in enumerate(zs):
-                lb, _ = triplet(zb, n, lc["margin"], lc["kind"])
-                loss = loss + lc["aux"] * lb
-                parts[f"aux{k}"] = lb.item()
-        if lc["mv"] > 0:
-            lm = multi_view(net, z, rs, mk, n)
-            loss = loss + lc["mv"] * lm
-            parts["mv"] = lm.item()
+        if sup:
+            idx = trip.sample(3 * tc["batch"])                        # as many sources as in a batch of triplets
+            p, ps, _ = net(Xg[idx].float(), Mg[idx])
+            loss, parts = supervised.loss(net, p, ps, true[idx], lc["aux"])
+        else:
+            A, B, C = trip.sample(tc["batch"])
+            n = len(A)
+            idx = torch.cat([A, B, C])
+            mk = Mg[idx]
+            z, zs, rs = net(Xg[idx].float(), mk)
+            loss, act = triplet(z, n, lc["margin"], lc["kind"])
+            parts = {"tri": loss.item()}
+            if len(zs) > 1 and lc["aux"] > 0:
+                for k, zb in enumerate(zs):
+                    lb, _ = triplet(zb, n, lc["margin"], lc["kind"])
+                    loss = loss + lc["aux"] * lb
+                    parts[f"aux{k}"] = lb.item()
+            if lc["mv"] > 0:
+                lm = multi_view(net, z, rs, mk, n)
+                loss = loss + lc["mv"] * lm
+                parts["mv"] = lm.item()
+            info["active_end"] = act.item()
         opt.zero_grad()
         loss.backward()
         opt.step()
         sched.step()
-        active = act.item()
         if step % 1000 == 0 or step == tc["steps"] - 1:
             log(f"  step {step:6d}  loss {loss.item():.4f}  " + "  ".join(f"{k} {v:.4f}" for k, v in parts.items())
-                + f"  active {active:.3f}  [{time.time() - t0:.0f} s]")
+                + (f"  active {info['active_end']:.3f}" if info else "") + f"  [{time.time() - t0:.0f} s]")
         if step + 1 in check_at:
             t1 = time.time()
             with torch.random.fork_rng():                             # the calibration sets the seed: keep ours
                 on_check(check_at[step + 1], chart(net, Xg, Mg))
             t0 += time.time() - t1
     train_s = time.time() - t0
-    return chart(net, Xg, Mg), net, dict(train_s=train_s, active_end=active, params=n_params(net))
+    return chart(net, Xg, Mg), net, dict(info, train_s=train_s, params=n_params(net))
 
 
 def evaluate(Z, pos, split, mask, cfg, device=None):
@@ -197,8 +210,11 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
     has_input = mask.any(1)
     ev = split[cfg["eval_set"]]
     ev = ev[has_input[ev]]
-    P, _ = calibrate(Z, pos, split["train"], has_input, ev, cfg["calib"]["frac"], cfg["calib"]["draws"], device,
-                     cfg["calib"].get("net"))
+    if supervised.is_supervised(cfg):
+        P = Z[ev][None]                                               # already x, y, z: no calibration, one draw
+    else:
+        P, _ = calibrate(Z, pos, split["train"], has_input, ev, cfg["calib"]["frac"], cfg["calib"]["draws"], device,
+                         cfg["calib"].get("net"))
     diff = P - pos[ev][None]
     e3, e2, ez = np.linalg.norm(diff, axis=2), np.linalg.norm(diff[..., :2], axis=2), np.abs(diff[..., 2])
     m = lambda e, f: float(np.mean([f(x) for x in e]))                       # noqa: E731, mean over draws

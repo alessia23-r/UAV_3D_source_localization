@@ -7,6 +7,7 @@ sources are never used.
 
     python -m src.charting.common.crossval results/charting/plain_circle/feat/half_array_gru_M_s0      one or more runs
     python -m src.charting.common.crossval --best [--scenario rural_lawn] [--model feat_gru]           the best trials
+    python -m src.charting.common.crossval --best --supervised [--scenario rural_lawn]                 the supervised reference
 
 The hyperparameters are those of the run; the calibration network is the one in its calibration.json (calib_tuning.py), if
 there is one. One fold at a time on every visible GPU; the same command again does only the folds that are missing.
@@ -20,9 +21,9 @@ from pathlib import Path
 
 import numpy as np
 
-from src.charting.common import train
+from src.charting.common import supervised, train
 from src.charting.common.calib_tuning import best_folders
-from src.charting.common.tuning import run_jobs, short, visible_gpus
+from src.charting.common.tuning import OUT, run_jobs, short, visible_gpus
 from src.metrics.metrics import STATS, loc_stats
 
 FOLDS = 8
@@ -80,6 +81,7 @@ def main():
     ap.add_argument("--best", action="store_true", help="best trial of every study of the tuning")
     ap.add_argument("--scenario", default=None, help="with --best: only this scenario")
     ap.add_argument("--model", default=None, help="with --best: only this model, e.g. feat_gru")
+    ap.add_argument("--supervised", action="store_true", help="with --best: the studies of the supervised reference")
     ap.add_argument("--test", action="store_true", help="2 folds of 100 steps")
     ap.add_argument("--fold", type=int, default=None, help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -88,7 +90,7 @@ def main():
         cfg = run_config(a.runs[0], a.test)
         one_fold(cfg, train.load(cfg["scenario"], cfg), a.fold, a.runs[0] / name, n)
         return
-    runs = a.runs + (best_folders(a.scenario, a.model) if a.best else [])
+    runs = a.runs + (best_folders(a.scenario, a.model, supervised.OUT if a.supervised else OUT) if a.best else [])
     if not runs:
         raise SystemExit("no run: give the folders, or --best after the tuning")
     runs = [r.resolve() for r in runs]

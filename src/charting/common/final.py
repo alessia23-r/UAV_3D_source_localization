@@ -1,18 +1,19 @@
 """
-Final models, the only place where the test sources are used. For every scene the model with the lowest median error in the
-cross validation (crossval.py) is the chosen one. It is trained again from zero on the train and val sources with the
-hyperparameters of the tuning, on the serpentine of the tuning and on every other trajectory of the scene (no new tuning),
+Final models, the only place where the test sources are used. The architecture is the same for every scene, chosen before
+with the cross validation (choice.py). It is trained again from zero on the train and val sources with the hyperparameters that
+the tuning found in that scene, on the serpentine of the tuning and on every other trajectory of the scene (no new tuning),
 and measured on the test sources.
 
     python -m src.charting.common.final --scene rural --list              what will be trained
     python -m src.charting.common.final --scene rural                     the chosen model on every trajectory
     python -m src.charting.common.final --scene rural --all-models        also the other models, on the serpentine only
+    python -m src.charting.common.final --scene rural --supervised        also the supervised reference, on every trajectory
     python -m src.charting.common.final --run <folder> --scenario plain_circle --waypoints half_right --test        a short try
 
-The choice is written to results/final/<scene>.json at the first launch and does not change afterwards (--model feat_gru to
-choose another one, only before). One network at a time on every visible GPU; the same command again does what is missing.
+One network at a time on every visible GPU; the same command again does what is missing.
 
-Output in results/final/<scenario>/<waypoints>/<pipeline>_<head>/: the same files as a trial of the tuning.
+Output in results/final/<scenario>/<waypoints>/<pipeline>_<head>/ (or supervised_<pipeline>_<head>/): the same files as a
+trial of the tuning.
 --test: 100 steps, train sources only, errors on the val sources, in results/final_test/ (the test sources are not touched).
 """
 import argparse
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.charting.common import train
+from src.charting.common import choice, supervised, train
 from src.charting.common.calib_tuning import best_folders
 from src.charting.common.crossval import run_config
 from src.charting.common.data import ROOT
@@ -29,27 +30,6 @@ from src.charting.common.scaling import one_size
 from src.charting.common.tuning import run_jobs, short, visible_gpus
 
 OUT = ROOT / "results" / "final"
-OPTUNA = ROOT / "results" / "optuna"
-
-
-def choose(scene, model=None, out=OUT, root=OPTUNA):
-    """{model, run, waypoints, cv} of the scene: from its file if it is there, otherwise the best of the cross validation."""
-    f = out / f"{scene}.json"
-    if f.exists():
-        c = json.loads(f.read_text())
-        if model not in (None, c["model"]):
-            raise SystemExit(f"{f}: {c['model']} is already chosen for {scene}")
-        return c
-    runs = {r.parent.name: r for r in best_folders(f"{scene}_lawn", root=root)}
-    cv = {m: json.loads((r / "cv" / "cv.json").read_text())["median"] for m, r in runs.items() if (r / "cv" / "cv.json").exists()}
-    missing = sorted(set(runs) - set(cv))
-    if not runs or (missing and model is None):
-        raise SystemExit(f"{scene}: " + (f"no cross validation yet for {', '.join(missing)}" if runs else "no study of the tuning yet"))
-    model = model or min(cv, key=cv.get)
-    if model not in runs:
-        raise SystemExit(f"{scene}: no study for {model}, there are {', '.join(runs)}")
-    wp = json.loads((runs[model] / "config.json").read_text())["waypoints"]
-    return dict(model=model, run=str(short(runs[model])), waypoints=wp, cv=cv)
 
 
 def trajectories(scene, main):
@@ -66,26 +46,33 @@ def final_config(run, scenario, waypoints, test=False):
     return dict(cfg, scenario=scenario, waypoints=waypoints, eval_set="val" if test else "test", name="final", tuned_in=str(short(run)))
 
 
-def plan(scene, all_models=False, model=None, root=OPTUNA):
+def plan(scene, all_models=False, sup=False, file=choice.FILE, root=choice.OPTUNA, sup_root=supervised.OUT):
     """The choice and [(run, scenario, waypoints)] to train."""
-    c = choose(scene, model, root=root)
-    best = ROOT / c["run"]
-    jobs = [(best, sc, w) for sc, w in trajectories(scene, c["waypoints"])]
+    c = choice.load(file)
+    if scene not in c["scenes"]:
+        raise SystemExit(f"{scene}: the choice was made only for {', '.join(c['scenes'])}")
+    best, wp = ROOT / c["scenes"][scene]["run"], c["scenes"][scene]["waypoints"]
+    jobs = [(best, sc, w) for sc, w in trajectories(scene, wp)]
     if all_models:
-        jobs += [(r, f"{scene}_lawn", c["waypoints"]) for r in best_folders(f"{scene}_lawn", root=root) if r.parent.name != c["model"]]
+        jobs += [(r, f"{scene}_lawn", wp) for r in best_folders(f"{scene}_lawn", root=root) if r.parent.name != c["model"]]
+    if sup:
+        runs = best_folders(f"{scene}_lawn", c["model"], sup_root)
+        if not runs:
+            raise SystemExit(f"{scene}: no supervised study of {c['model']} yet (tuning --scenario {scene}_lawn --supervised)")
+        jobs += [(runs[0], sc, w) for sc, w in trajectories(scene, wp)]
     return c, jobs
 
 
 def folder(run, scenario, waypoints, out=OUT):
     cfg = json.loads((run / "config.json").read_text())
-    return out / scenario / waypoints / f"{cfg['pipeline']}_{cfg['model']['head']}"
+    return out / scenario / waypoints / f"{'supervised_' if supervised.is_supervised(cfg) else ''}{cfg['pipeline']}_{cfg['model']['head']}"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", choices=("plain", "rural", "urbandlr"))
     ap.add_argument("--all-models", action="store_true", help="also the other models, on the serpentine of the tuning")
-    ap.add_argument("--model", default=None, help="instead of the best of the cross validation, e.g. feat_gru")
+    ap.add_argument("--supervised", action="store_true", help="also the supervised reference, on every trajectory")
     ap.add_argument("--list", action="store_true", help="only print what will be trained")
     ap.add_argument("--run", type=Path, help="one network: folder with the hyperparameters, with --scenario and --waypoints")
     ap.add_argument("--scenario")
@@ -103,20 +90,18 @@ def main():
         return
     if not a.scene:
         ap.error("--scene or --run")
-    c, jobs = plan(a.scene, a.all_models, a.model)
-    print(f"{a.scene}: chosen {c['model']} ({c['run']}), median in the cross validation "
-          + ", ".join(f"{m} {v:.2f}" for m, v in sorted(c["cv"].items(), key=lambda x: x[1])))
+    c, jobs = plan(a.scene, a.all_models, a.supervised)
+    print(f"{a.scene}: {c['model']}, hyperparameters of {c['scenes'][a.scene]['run']}")
+    name = lambda r, sc, w: folder(r, sc, w).name                     # noqa: E731
     todo = [j for j in jobs if not (folder(*j) / "metrics.json").exists()]
     if a.list:
         for r, sc, w in jobs:
-            print(f"  {sc:20s} {w:10s} {r.parent.name:10s} {'to do' if (r, sc, w) in todo else 'done'}")
+            print(f"  {sc:20s} {w:10s} {name(r, sc, w):20s} {'to do' if (r, sc, w) in todo else 'done'}")
         return
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"{a.scene}.json").write_text(json.dumps(c, indent=2))
     print(f"{len(todo)} of {len(jobs)} networks to train, GPU {visible_gpus() or 'none'}", flush=True)
     for j in todo:
         folder(*j).mkdir(parents=True, exist_ok=True)
-    bad = run_jobs([(f"{sc} {w} {r.parent.name}", ["--run", r, "--scenario", sc, "--waypoints", w], folder(r, sc, w) / "job.out")
+    bad = run_jobs([(f"{sc} {w} {name(r, sc, w)}", ["--run", r, "--scenario", sc, "--waypoints", w], folder(r, sc, w) / "job.out")
                     for r, sc, w in todo], "src.charting.common.final")
     if bad:
         raise SystemExit("some networks failed: the same command tries them again")

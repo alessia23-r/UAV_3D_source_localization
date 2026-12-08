@@ -4,6 +4,9 @@ The search space and the rules of the study are in experiments/tuning.json.
 
     python -m src.charting.common.tuning --scenario rural_lawn --pipeline feat --head gru [--workers 4]
 
+    python -m src.charting.common.tuning --scenario rural_lawn --supervised                   (after choice.py: the supervised
+        reference of supervised.py, on the chosen architecture, same rules, in results/supervised/ instead of results/optuna/)
+
     python -m src.charting.common.tuning --scenario rural_lawn --inputs       (only writes the input files, before the studies)
 
 One process per worker, each on its own GPU (default: all the visible ones), all on the same study. A worker that ends a
@@ -38,7 +41,7 @@ import optuna
 import torch
 from scipy.stats import qmc
 
-from src.charting.common import train
+from src.charting.common import choice, supervised, train
 from src.charting.common.complexity import inference_ms, network_cost
 from src.charting.common.data import ROOT
 from src.charting.common.train import default_config, merge, set_path
@@ -267,10 +270,11 @@ def main():
     ap.add_argument("--scenario", required=True)
     ap.add_argument("--pipeline", choices=train.PIPELINES)
     ap.add_argument("--head", choices=("mlp", "gru", "lstm", "tf"))
+    ap.add_argument("--supervised", action="store_true", help="the supervised reference, on the architecture chosen by choice.py")
     ap.add_argument("--inputs", action="store_true", help="write the input files of both pipelines and stop")
     ap.add_argument("--workers", type=int, default=None, help="default: one per visible GPU")
     ap.add_argument("--rules", type=Path, default=TUNING, help="another file like experiments/tuning.json")
-    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--out", type=Path, default=None, help="default: results/optuna, or results/supervised")
     ap.add_argument("--worker", type=int, default=None, help=argparse.SUPPRESS)
     a = ap.parse_args()
     tun = load(a.rules)
@@ -281,9 +285,13 @@ def main():
             d = train.load(a.scenario, config(tun, a.scenario, p, "mlp", {}))
             print(f"{a.scenario} {p}: input of {len(d['keep'])} waypoints ready", flush=True)
         return
+    if a.supervised:
+        tun = merge(tun, {"base": {"method": "supervised"}})
+        if not (a.pipeline or a.head):
+            a.pipeline, a.head = choice.load()["model"].split("_")
     if not (a.pipeline and a.head):
         ap.error("--pipeline and --head are needed")
-    out = a.out / a.scenario / f"{a.pipeline}_{a.head}"
+    out = (a.out or (supervised.OUT if a.supervised else OUT)) / a.scenario / f"{a.pipeline}_{a.head}"
     cfg = config(tun, a.scenario, a.pipeline, a.head, {})
     if a.worker is not None:
         work(out, tun, train.load(a.scenario, cfg), a.scenario, a.pipeline, a.head, a.worker, a.workers)

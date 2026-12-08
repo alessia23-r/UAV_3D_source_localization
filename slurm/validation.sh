@@ -11,11 +11,16 @@
 #     sbatch slurm/validation.sh rural_lawn feat gru              one model
 #     sbatch --array=0-7 slurm/validation.sh rural_lawn           the 8 models, one node each (same order as tuning.sh)
 #     sbatch slurm/validation.sh rural_lawn                       all the models of the scenario on one node
+#     sbatch slurm/validation.sh rural_lawn supervised            the supervised reference, only the cross validation
 # The same command again goes on after a stop.
 set -euo pipefail
 source slurm/env.sh
 SC=${1:?scenario}
 WHICH=(--best --scenario "$SC")
+if [ "${2:-}" = supervised ]; then
+  python -m src.charting.common.crossval "${WHICH[@]}" --supervised
+  exit
+fi
 if [ $# -ge 3 ]; then
   WHICH+=(--model "$2_$3")
 elif [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then

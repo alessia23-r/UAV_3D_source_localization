@@ -11,10 +11,16 @@
 #     sbatch slurm/tuning.sh rural_lawn feat gru              one study
 #     sbatch --array=0-7 slurm/tuning.sh rural_lawn           the 8 studies of the scenario, one node each
 #     sbatch --array=0-7%3 slurm/tuning.sh rural_lawn         the same, at most 3 nodes together
+#     sbatch slurm/tuning.sh rural_lawn supervised            the supervised reference, on the chosen architecture (choice.py)
 # The same command again goes on after a stop.
 set -euo pipefail
 source slurm/env.sh
 SC=${1:?scenario}
+if [ "${2:-}" = supervised ]; then
+  echo "$SC supervised"
+  python -m src.charting.common.tuning --scenario "$SC" --supervised
+  exit
+fi
 if [ $# -ge 3 ]; then
   PIPE=$2 HEAD=$3
 else

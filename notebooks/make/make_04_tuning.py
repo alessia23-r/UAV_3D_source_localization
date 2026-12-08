@@ -28,7 +28,9 @@ is not there yet is skipped. MUSIC4 on the same validation sources and waypoints
 4. **Error distribution** of the best trials.
 5. **Which hyperparameters matter**, and how the error changes with them.
 
-Figures and tables are saved in `results/report/tuning/`.
+With `STUDIES = "supervised"` in the next cell the notebook shows the studies of the supervised reference (`supervised.py`) instead.
+
+Figures and tables are saved in `results/report/tuning/` (`tuning_supervised/` for the supervised reference).
 """),
     ("code", r"""
 import os, sys, json
@@ -47,8 +49,9 @@ from IPython.display import display
 
 from src.metrics.metrics import STATS, loc_stats
 
-DIR = ROOT / "results" / "optuna"
-OUT = ROOT / "results" / "report" / "tuning"
+STUDIES = "optuna"                                                          # "optuna" (triplets) or "supervised"
+DIR = ROOT / "results" / STUDIES
+OUT = ROOT / "results" / "report" / ("tuning" if STUDIES == "optuna" else "tuning_supervised")
 OUT.mkdir(parents=True, exist_ok=True)
 PIPES, HEADS = ("csi", "feat"), ("mlp", "gru", "lstm", "tf")
 COL = dict(mlp="#0072b2", gru="#d55e00", lstm="#009e73", tf="#cc79a7")      # colour: head

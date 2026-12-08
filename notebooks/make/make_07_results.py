@@ -15,14 +15,14 @@ def when(cond, missing, code):
 CELLS = [
     ("md", r"""
 # 07 Results
-Final results on the test sources, which were never used before (`src/charting/common/final.py`). In every scene the model was chosen with the cross validation
-(`05_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine.
+Final results on the test sources, which were never used before (`src/charting/common/final.py`). The architecture is the same in every scene, chosen with the cross
+validation (`05_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine of that scene.
 
-1. **The models on the serpentine** of the tuning, against MUSIC4.
-2. **The chosen model on every trajectory**: trained again for each one, with the same hyperparameters.
+1. **The models on the serpentine** of the tuning, against MUSIC4 and the supervised reference (the same architecture taught with all the true positions).
+2. **The chosen model on every trajectory**, against MUSIC4 and the supervised reference: both networks are trained again for each flight, with the same hyperparameters.
 3. **Error distribution** on every trajectory.
 
-Errors: 3D, mean over the 3 draws of the known sources (5%). MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
+Errors: 3D, mean over the 3 draws of the known sources (5%); the supervised reference has no draws. MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
 localized ones only, their share is in `localized`. The comparison is a paired bootstrap on the sources that MUSIC4 localizes, so in its favour; the 5% is divided
 by the number of comparisons in the scene. What is not there yet is skipped. Figures and tables are saved in `results/report/results/`.
 """),
@@ -94,10 +94,11 @@ print(f"{len(RUNS)} final networks: " + ", ".join(f"{s} {(RUNS['scene'] == s).su
       for s in SCENES if len(RUNS[(RUNS["scene"] == s) & RUNS["chosen"]])) if len(RUNS) else "no final model yet (src.charting.common.final)")
 MAIN = RUNS[RUNS["main"]] if len(RUNS) else RUNS
 CHOSEN = RUNS[RUNS["chosen"]] if len(RUNS) else RUNS
+SUP = {(r["scenario"], r["waypoints"]): errors(r["folder"]) for _, r in RUNS[RUNS["supervised"]].iterrows()} if len(RUNS) else {}    # supervised reference
 """),
     ("md", r"""
 ## 1. The models on the serpentine
-All the models if they were trained (`--all-models`), otherwise only the chosen one. The choice was made before, with the cross validation: the order here
+All the models if they were trained (`--all-models`), otherwise only the chosen one; the supervised reference if it was trained (`--supervised`). The choice was made before, with the cross validation: the order here
 does not change it.
 """),
     ("code", when("len(MAIN)", "no final model on the serpentine yet", r"""
@@ -109,9 +110,10 @@ fig, axes = plt.subplots(1, len(ss), figsize=(5.2 * len(ss), 4.4), squeeze=False
 for ax, s in zip(axes[0], ss):
     t = MAIN[MAIN["scene"] == s]
     for _, r in t.iterrows():
-        p, h = r["model"].split()
+        p, h = r["model"].split()[-2:]
         e = np.sort(errors(r["folder"]).values)
-        ax.plot(e, np.arange(1, len(e) + 1) / len(e), color=COL[h], ls=LS[p], lw=2.4 if r["chosen"] else 1.3, label=r["model"])
+        ax.plot(e, np.arange(1, len(e) + 1) / len(e), color="#e69f00" if r["supervised"] else COL[h], ls="-" if r["supervised"] else LS[p],
+                lw=2.4 if r["chosen"] else 1.3, label=r["model"])
     M = t["music"].iloc[0]
     if M is not None:
         e = np.sort(M[1].dropna().values)
@@ -124,22 +126,51 @@ plt.tight_layout(); save(fig, "serpentine_cdf.png"); plt.show()
 """)),
     ("md", r"""
 ## 2. The chosen model on every trajectory
-The network is trained again for every flight, the hyperparameters are always those of the serpentine.
+The network is trained again for every flight, the hyperparameters are always those of the serpentine. First against MUSIC4.
 """),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
 T2 = table(CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False]), "trajectories.csv")
 """)),
+    ("md", r"""
+Then against the supervised reference, on the same test sources. `difference`: median of the triplets minus that of the supervised, with its interval (paired bootstrap,
+the 5% divided by the number of flights of the scene). A positive one is what is paid for not having the positions of all the train sources.
+"""),
+    ("code", when("len(CHOSEN) and SUP", "no supervised reference on the test sources yet (final --supervised)", r"""
+rows = []
+both = [r for _, r in CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False]).iterrows() if (r["scenario"], r["waypoints"]) in SUP]
+for r in both:
+    a, b = errors(r["folder"]), SUP[(r["scenario"], r["waypoints"])]
+    ids = a.index.intersection(b.index)
+    d, ci = paired_bootstrap(a[ids].values, b[ids].values, alpha=0.05 / sum(x["scene"] == r["scene"] for x in both))
+    rows.append(dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=len(ids),
+                     **{f"triplets_{s}": v for s, v in loc_stats(a[ids].values).items() if s in STATS},
+                     **{f"supervised_{s}": v for s, v in loc_stats(b[ids].values).items() if s in STATS}, difference=d, low=ci[0], high=ci[1],
+                     triplets_are="no significant difference" if ci[0] <= 0 <= ci[1] else "better" if d < 0 else "worse"))
+if rows:
+    TS = pd.DataFrame(rows)
+    TS.to_csv(OUT / "supervised.csv", index=False)
+    display(TS.style.format(precision=2).hide(axis="index"))
+else:
+    print("no flight with both networks yet")
+""")),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
 ss = list(dict.fromkeys(T2["scene"]))
+order = CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False])
+T2["sup"] = [SUP.get((r["scenario"], r["waypoints"])) for _, r in order.iterrows()]
 fig, axes = plt.subplots(1, len(ss), figsize=(5.4 * len(ss), 4.4), squeeze=False)
 for ax, s in zip(axes[0], ss):
     t = T2[T2["scene"] == s].reset_index(drop=True)
     x = np.arange(len(t))
-    ax.vlines(x - 0.12, t["median"], t["p90"], color="#0072b2", lw=2)
-    ax.plot(x - 0.12, t["median"], "o", color="#0072b2", label="chosen model, median (line up to p90)")
+    for i, e in zip(x, t["sup"]):
+        if e is not None:
+            st = loc_stats(e.values)
+            ax.vlines(i - 0.24, st["median"], st["p90"], color="#e69f00", lw=2)
+            ax.plot(i - 0.24, st["median"], "^", color="#e69f00", label="supervised reference, all the positions known")
+    ax.vlines(x, t["median"], t["p90"], color="#0072b2", lw=2)
+    ax.plot(x, t["median"], "o", color="#0072b2", label="chosen model, median (line up to p90)")
     if "MUSIC4_median" in t:
-        ax.vlines(x + 0.12, t["MUSIC4_median"], t["MUSIC4_p90"], color="0.45", lw=2)
-        ax.plot(x + 0.12, t["MUSIC4_median"], "s", color="0.45", label="MUSIC4, localized sources only")
+        ax.vlines(x + 0.24, t["MUSIC4_median"], t["MUSIC4_p90"], color="0.45", lw=2)
+        ax.plot(x + 0.24, t["MUSIC4_median"], "s", color="0.45", label="MUSIC4, localized sources only")
         for i, v in zip(x, t["localized"]):
             if np.isfinite(v):
                 ax.annotate(f"{100 * v:.0f}%", (i, 0.01), xycoords=("data", "axes fraction"), ha="center", fontsize=7, color="0.35")
@@ -147,13 +178,13 @@ for ax, s in zip(axes[0], ss):
     ax.set(yscale="log", title=f"{s}, {t['model'][0]}"); plain_log(ax.yaxis); ax.grid(True, which="both", axis="y", alpha=0.3)
 axes[0, 0].set_ylabel("3D error [m]")
 hl = {l: a for ax in axes[0] for a, l in zip(*ax.get_legend_handles_labels())}
-fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=2, fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
+fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=3, fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
 fig.suptitle("In brackets the waypoints; at the bottom the share of the sources that MUSIC4 localizes", x=0.01, ha="left", fontsize=10)
 plt.tight_layout(); save(fig, "trajectories.png"); plt.show()
 """)),
     ("md", r"""
 ## 3. Error distribution on every trajectory
-Solid: chosen model. Dotted: MUSIC4 on the same trajectory, which stops below 1 when some sources are not localized.
+Blue: chosen model. Orange: supervised reference. Dotted: MUSIC4 on the same trajectory, which stops below 1 when some sources are not localized.
 """),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
 for s in dict.fromkeys(CHOSEN["scene"]):
@@ -165,6 +196,9 @@ for s in dict.fromkeys(CHOSEN["scene"]):
     for ax, (_, r) in zip(axes.flat, t.iterrows()):
         e = np.sort(errors(r["folder"]).values)
         ax.plot(e, np.arange(1, len(e) + 1) / len(e), color="#0072b2", lw=1.8)
+        if (r["scenario"], r["waypoints"]) in SUP:
+            v = np.sort(SUP[(r["scenario"], r["waypoints"])].values)
+            ax.plot(v, np.arange(1, len(v) + 1) / len(v), color="#e69f00", lw=1.6)
         if r["music"] is not None:
             m = np.sort(r["music"][1].dropna().values)
             ax.plot(m, np.arange(1, len(m) + 1) / len(r["music"][1]), color="k", ls=":", lw=1.6)

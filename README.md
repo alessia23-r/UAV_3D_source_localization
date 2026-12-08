@@ -68,7 +68,11 @@ On CARA (SLURM) the long jobs are in `slurm/`, to launch from the repo root; the
     sbatch --array=0-7 slurm/tuning.sh rural_lawn          # the 8 studies (csi and feat, 4 heads), one node each
     sbatch --array=0-7 slurm/validation.sh rural_lawn      # best trial of each study: calibration network, cross validation
     sbatch --array=0-7 slurm/complexity.sh rural_lawn      # the same networks 4 times and 2 times smaller, and 2 times larger
-    sbatch slurm/final.sh rural --all-models               # final models, every trajectory, test sources
+    python -m src.charting.common.choice                   # proposes one architecture for all the scenes (cross validation, all the metrics)
+    python -m src.charting.common.choice --approve feat_gru        # approves it (or another one)
+    sbatch slurm/tuning.sh rural_lawn supervised           # supervised reference on that architecture (true positions, no triplets)
+    sbatch slurm/validation.sh rural_lawn supervised       # its cross validation
+    sbatch slurm/final.sh rural --all-models --supervised  # final models, every trajectory, test sources
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt

@@ -24,6 +24,8 @@ validation sources can be there by luck, so here every model is measured again.
    (`src/charting/common/crossval.py`). Every source has an error from a network that never saw it.
 3. **Which models are really better**: paired bootstrap on the errors of the cross validation, source by source.
 4. **Against MUSIC4**, on the sources that it localizes.
+5. **One architecture for all the scenes** (`src/charting/common/choice.py`).
+6. **Against the supervised reference** (`src/charting/common/supervised.py`): the chosen architecture taught with the true positions.
 
 Everything is read from `results/optuna/` at every *Run All*; what is not there yet is skipped. Figures and tables are saved in
 `results/report/validation/`. The test sources are never used here.
@@ -42,6 +44,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 from IPython.display import display
 
+from src.charting.common import choice, supervised
 from src.charting.common.calib_tuning import best_folders
 from src.metrics.metrics import STATS, loc_stats, paired_bootstrap
 
@@ -224,6 +227,72 @@ if len(T4):
     T4.to_csv(OUT / "music.csv", index=False)
     display(T4.style.format(precision=2).hide(axis="index"))
 """)),
+    ("md", r"""
+## 5. One architecture for all the scenes
+All the metrics count, the tails too. In every scene each metric is divided by the lowest one of that scene; `score` is the mean of these ratios over the 5 metrics
+and the scenes: 1.00 is the best everywhere, 1.10 is on average 10% worse than the best. The other columns are the mean ratio of one metric over the scenes and of one
+scene over the metrics; `first`: how many times the model is the best. The lowest score is only a proposal: `python -m src.charting.common.choice --approve <model>`
+makes the choice, after looking also at section 3 (models that are not significantly different).
+"""),
+    ("code", when("CV", "no complete cross validation yet", r"""
+cv = {sc.removesuffix("_lawn"): {f"{k[1]}_{k[2]}": {s: CV[k][s] for s in STATS} for k in CV if k[0] == sc} for sc in scs}
+score = choice.scores(cv)
+missing = [s for s in choice.SCENES if s not in cv]
+if missing:
+    print(f"without {', '.join(missing)}: not there yet, the order can still change")
+if score:
+    T5 = pd.DataFrame([dict(model=m.replace("_", " "), **x) for m, x in score.items()])
+    T5.to_csv(OUT / "choice.csv", index=False)
+    display(T5.style.format(precision=3).hide(axis="index"))
+    fig, ax = plt.subplots(figsize=(11, 0.45 * len(T5) + 1.6))
+    cols = [f"{s}\n{k}" for s in cv for k in STATS]
+    R = np.array([[cv[s][m][k] / min(cv[s][n][k] for n in score) for s in cv for k in STATS] for m in score])
+    im = ax.imshow(R, cmap="viridis_r", vmin=1, vmax=max(1.05, np.percentile(R, 90)), aspect="auto")
+    for (a, b), v in np.ndenumerate(R):
+        ax.text(b, a, f"{v:.2f}", ha="center", va="center", fontsize=8, color="white" if v > (1 + im.get_clim()[1]) / 2 else "black")
+    ax.set_xticks(range(len(cols)), cols, fontsize=8); ax.set_yticks(range(len(T5)), T5["model"])
+    ax.set_title("Error divided by the lowest of the scene (1.00: the best), best score on top", loc="left", fontsize=10)
+    plt.tight_layout(); save(fig, "choice.png"); plt.show()
+    print(f"proposal: {T5['model'][0]}")
+else:
+    print("no model has a cross validation in every scene yet")
+print(f"chosen: {choice.load()['model'].replace('_', ' ')}" if choice.FILE.exists() else "not approved yet (python -m src.charting.common.choice --approve <model>)")
+""")),
+    ("md", r"""
+## 6. Against the supervised reference
+The chosen architecture taught in two ways, each with its own tuning: with the triplets, which tell only who is closer, plus the calibration network on 5% of known
+sources (`triplets`), and with the true position of every train source (`supervised`). The same sources and folds; `difference` is triplets minus supervised, so
+a positive one is what is paid for not having all the positions.
+"""),
+    ("code", r"""
+rows, SUP = [], {}
+name = choice.load()["model"] if choice.FILE.exists() else None
+for f in best_folders(model=name, root=supervised.OUT) if name else []:
+    k = (f.parent.parent.name, *name.split("_"))
+    if k in ERR and (f / "cv" / "cv.npz").exists():
+        z = np.load(f / "cv" / "cv.npz")
+        SUP[k] = pd.Series(z["e3d"].mean(0), index=z["ids"])
+for k, s in SUP.items():
+    ids = ERR[k].index.intersection(s.index)
+    d, ci = paired_bootstrap(ERR[k][ids].values, s[ids].values)
+    rows.append(dict(scenario=k[0], model=model(k), sources=len(ids), **{f"triplets_{x}": v for x, v in loc_stats(ERR[k][ids].values).items() if x in STATS},
+                     **{f"supervised_{x}": v for x, v in loc_stats(s[ids].values).items() if x in STATS},
+                     difference=d, low=ci[0], high=ci[1], triplets_are=verdict(d, ci)))
+if rows:
+    T6 = pd.DataFrame(rows)
+    T6.to_csv(OUT / "supervised.csv", index=False)
+    display(T6.style.format(precision=2).hide(axis="index"))
+    fig, axes = plt.subplots(1, len(SUP), figsize=(5.2 * len(SUP), 4.4), squeeze=False, sharey=True)
+    for ax, (k, s) in zip(axes[0], SUP.items()):
+        for e, c, l in ((ERR[k], COL[k[2]], "triplets, 5% known"), (s, "k", "supervised, all known")):
+            e = np.sort(e.values)
+            ax.plot(e, np.arange(1, len(e) + 1) / len(e), color=c, lw=1.8, label=l)
+        ax.set(xscale="log", title=f"{k[0]}, {model(k)}", xlabel="3D error [m]", ylim=(0, 1)); plain_log(ax.xaxis); ax.grid(True, which="both", alpha=0.3)
+    axes[0, 0].set_ylabel("share of the sources")
+    legend_below(fig, axes); plt.tight_layout(); save(fig, "supervised_cdf.png"); plt.show()
+else:
+    print("no supervised reference with a complete cross validation yet" if name else "the architecture is not chosen yet")
+"""),
 ]
 
 nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={}, source=t.strip("\n"),
