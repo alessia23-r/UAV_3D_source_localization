@@ -55,7 +55,7 @@ def noise_floor_w(nf_db=NOISE_FIGURE_DB):
 MAX_DEPTH = 5
 MAX_PATHS = 5                        # per path metadata saved for the strongest paths only
 # audibility threshold eta: a property of the receiver (array, preamble, noise), computed once with Algorithm 1 on
-# plain_circle (terrain only, the cleanest channel; notebooks/01_threshold.ipynb) and used for every scenario,
+# plain_lawn (terrain only, the cleanest channel; notebooks/01_threshold.ipynb) and used for every scenario,
 # so that it does not depend on the environment nor on the trajectory
 ETA_DB = -12.0
 
