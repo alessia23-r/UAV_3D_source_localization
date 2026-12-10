@@ -22,7 +22,8 @@ validation (`06_validation`), then trained again on the train and val sources wi
 2. **The chosen model on every trajectory**, against MUSIC4 and the supervised reference: both networks are trained again for each flight, with the same hyperparameters.
 3. **Error distribution** on every trajectory.
 
-Errors: 3D, mean over the 3 draws of the known sources (5%); the supervised reference has no draws. MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
+Errors: 3D, mean over the 3 draws of the known sources (5%); the supervised reference has no draws. `median_2d` and
+`median_vert`: median of the horizontal and of the vertical error (MUSIC4 is much worse in height than in plan, notebook 03). MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
 localized ones only, their share is in `localized`. The comparison is a paired bootstrap on the sources that MUSIC4 localizes, so in its favour; the 5% is divided
 by the number of comparisons in the scene. What is not there yet is skipped. Figures and tables are saved in `results/report/results/`.
 """),
@@ -40,7 +41,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 from IPython.display import display
 
-from src.charting.common.report import errors, final_runs, music
+from src.charting.common.report import errors, final_runs, music, music_hv
 from src.metrics.metrics import STATS, loc_stats, paired_bootstrap
 
 OUT = ROOT / "results" / "report" / "results"
@@ -56,6 +57,8 @@ if len(RUNS):
     widest = RUNS.groupby("scenario")["W"].transform("max")                 # MUSIC4 with every waypoint has no name in the file
     RUNS["music"] = [music(r["scenario"], r["waypoints"], "test", r["waypoints"] == "lawn20x20" or r["W"] == w and r["waypoints"] == "all")
                      for (_, r), w in zip(RUNS.iterrows(), widest)]
+    RUNS["music_hv"] = [music_hv(r["scenario"], r["waypoints"], "test", r["waypoints"] == "lawn20x20" or r["W"] == w and r["waypoints"] == "all")
+                        for (_, r), w in zip(RUNS.iterrows(), widest)]
 
 
 def save(fig, name):
@@ -71,11 +74,14 @@ def plain_log(a):
 def line(r, n):
     # errors of a network, errors of MUSIC4 and their comparison
     m = json.loads((r["folder"] / "metrics.json").read_text())
-    out = dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=m["n"], **{s: m[s] for s in STATS})
+    out = dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=m["n"], **{s: m[s] for s in STATS},
+               median_2d=m.get("median_2d"), median_vert=m.get("median_vert"))
     if r["music"] is not None:
         mu, e = r["music"][1], errors(r["folder"])
         ids = e.index.intersection(mu.index[mu.notna()])
         out.update({f"MUSIC4_{s}": v for s, v in loc_stats(mu).items()}, localized=mu.notna().mean())
+        hv = r["music_hv"].dropna()
+        out.update(MUSIC4_median_2d=hv["e2d"].median(), MUSIC4_median_vert=hv["ez"].median())
         if len(ids):
             d, ci = paired_bootstrap(e[ids].values, mu[ids].values, alpha=0.05 / n)
             out.update(difference=d, low=ci[0], high=ci[1],

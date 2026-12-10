@@ -24,7 +24,12 @@ than 4 usable waypoints (estimated SNR above eta) is not localized.
    serpentine (`lawn20x20`): paired bootstrap of the median on the sources that both localize.
 2. **CDF** of the 3D error per scene, one curve per flight; a curve stops below 1 by the share of sources not localized.
 3. **Why a source is not localized**: number of usable waypoints per source on each flight (4 or more: MUSIC4 can try).
-4. **Maps**: every source coloured by its 3D error, grey where it is not localized, with the flight on top.
+4. **Maps**: the error on the ground in three views: every source, cells of 5 m (discrete, empty cells filled) and a
+   Gaussian smoothing (continuous), as in the screening notebook.
+5. **Plan and height**: horizontal and vertical error against the distance in plan from the nearest waypoint. The
+   flight is planar, so near a waypoint the 4 strongest waypoints see the source from above with nearly parallel
+   lines, which cross well in plan and badly in height.
+6. **Every flight** on the cells map, one figure per scene.
 
 It reads only `results/music/` (written by `slurm/receiver.sh`) and the received files; what is not there yet is
 skipped. The medians of two flights are comparable only together with the share of localized sources: a flight that
@@ -74,8 +79,9 @@ def load():
         if traj == "lawn" and wp == "all":                   # the same waypoints as lawn20x20
             wp = "lawn20x20"
         z = np.load(f)
-        e = np.linalg.norm(z["est"] - z["true"], axis=1)
-        out[(scene, traj, s, wp)] = dict(ids=z["ids"], true=z["true"], est=z["est"], e=pd.Series(e, index=z["ids"]))
+        d = z["est"] - z["true"]
+        out[(scene, traj, s, wp)] = dict(ids=z["ids"], true=z["true"], est=z["est"], e=pd.Series(np.linalg.norm(d, axis=1), index=z["ids"]),
+                                         e2d=np.linalg.norm(d[:, :2], axis=1), ez=np.abs(d[:, 2]))
     return out
 
 
@@ -104,7 +110,8 @@ for scene in SCENES:
 """),
     ("md", r"""
 ## 1. Table
-`localized`: share of the sources of the set. Errors on the localized sources only. `vs lawn20x20`: median of the flight
+`localized`: share of the sources of the set. Errors on the localized sources only; `median_2d` and `median_vert`: median
+of the horizontal and of the vertical error. `vs lawn20x20`: median of the flight
 minus median of the whole serpentine on the sources that both localize, with its 95% interval; **yes** where the interval
 does not contain 0.
 """),
@@ -117,7 +124,8 @@ for (scene, traj, s, wp), d in M.items():
     st = loc_stats(loc.values)
     lo, hi = bootstrap_median_ci(loc.values) if len(loc) > 1 else (np.nan, np.nan)
     r = dict(scene=scene, flight=flight_name(traj, wp), set=s, W=len(keep(scene, traj, wp)) if (scene, traj) in LAY else np.nan,
-             sources=len(e), localized=len(loc) / len(e), **st, ci=f"[{lo:.2f}, {hi:.2f}]")
+             sources=len(e), localized=len(loc) / len(e), **st, ci=f"[{lo:.2f}, {hi:.2f}]",
+             median_2d=np.nanmedian(d["e2d"]) if len(loc) else np.nan, median_vert=np.nanmedian(d["ez"]) if len(loc) else np.nan)
     ref = M.get((scene, "lawn", s, "lawn20x20"))
     if ref is not None and not (traj == "lawn" and wp == "lawn20x20"):
         both = loc.index.intersection(ref["e"].dropna().index)
@@ -133,7 +141,7 @@ for s in SETS:
     t = T[T["set"] == s].drop(columns="set")
     if len(t):
         print(f"{s} sources")
-        display(t.style.format({"localized": "{:.1%}", "W": "{:.0f}", **{k: "{:.2f}" for k in STATS}}, na_rep="").hide(axis="index"))
+        display(t.style.format({"localized": "{:.1%}", "W": "{:.0f}", **{k: "{:.2f}" for k in STATS + ("median_2d", "median_vert")}}, na_rep="").hide(axis="index"))
 """)),
     ("md", r"""
 ## 2. CDF of the 3D error
@@ -202,33 +210,236 @@ if rows:
 """)),
     ("md", r"""
 ## 4. Maps of the error
-Test sources coloured by their 3D error (colour scale clipped at the p95 of each panel), grey where MUSIC4 does not
-localize them; the flight in black, the star is its first waypoint. One row per scene, one column per flight in
-`MAP_FLIGHTS`.
+Test sources, one row per scene, one column per flight in `MAP_FLIGHTS`, the same colour scale everywhere (log, 0.2 to
+20 m), as in `preliminary/preliminary_results`. Three views:
+- **sources**: every source coloured by its 3D error, grey crosses where MUSIC4 does not localize it;
+- **cells (discrete)**: mean 3D error of the localized sources in cells of `CELL` m; light blue: cells whose sources are
+  all not localized; empty cells filled from the 8 cells around them (more not localized neighbours than measured ones:
+  light blue, otherwise the mean of the measured ones), again and again; a cell with less than 10% of its area on
+  free ground (off the terrain or in a building) is never filled nor counted as a neighbour;
+- **smoothed (continuous)**: at every point of a 1 m grid the mean 3D error of the localized sources weighted by a
+  Gaussian of width `SIGMA` m; not localized sources are left out, so look at the cells for them. Far from the sources
+  it is the mean of the nearest ones, an estimate and not a measurement.
 """),
-    ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
+    ("code", r"""
+from matplotlib.colors import ListedColormap
+import shapely
+from shapely import contains_xy
+from shapely.ops import unary_union
+from src.scene.contour import contour, draw as draw_contour
+
+CELL, SIGMA = 5.0, 5.0
+LOG_ERR = dict(cmap="magma_r", vmin=np.log10(0.2), vmax=np.log10(20))
+ERR_TICKS = [0.2, 0.5, 1, 2, 5, 10, 20]
+BLD = {}
+
+
+def free_ground(scene):
+    # the ground (terrain and paved) without the buildings
+    if scene not in BLD:
+        BLD[scene] = contour(scene)
+    c = BLD[scene]
+    g = [x for x in (c["terrain"], c["paved"]) if x is not None]
+    g = unary_union(g).buffer(1.0) if g else None
+    return g.difference(c["buildings"]) if g is not None and c["buildings"] is not None else g
+
+
+def blocked(scene, ex, ey, keep=0.1):
+    # cells with less than `keep` of their area on free ground: never filled nor counted as neighbours
+    g = free_ground(scene)
+    nx, ny = len(ex) - 1, len(ey) - 1
+    if g is None:
+        return np.zeros((nx, ny), bool)
+    X0, Y0 = np.meshgrid(ex[:-1], ey[:-1], indexing="ij")
+    X1, Y1 = np.meshgrid(ex[1:], ey[1:], indexing="ij")
+    cells_ = shapely.box(X0.ravel(), Y0.ravel(), X1.ravel(), Y1.ravel())
+    share = shapely.area(shapely.intersection(cells_, g)) / shapely.area(cells_)
+    return (share < keep).reshape(nx, ny)
+
+
+def outside(scene, x, y):
+    # True inside a building or off the delivered terrain: never coloured
+    if scene not in BLD:
+        BLD[scene] = contour(scene)
+    c, out = BLD[scene], np.zeros(np.shape(x), bool)
+    if c["buildings"] is not None:
+        out |= contains_xy(c["buildings"], x, y)
+    ground = [g for g in (c["terrain"], c["paved"]) if g is not None]
+    if ground:
+        out |= ~contains_xy(unary_union(ground).buffer(1.0), x, y)
+    return out
+
+
+def err_colorbar(fig, ax, mappable, label):
+    cb = fig.colorbar(mappable, ax=ax, shrink=0.8, label=label)
+    cb.set_ticks(np.log10(ERR_TICKS)); cb.set_ticklabels([f"{v:g}" for v in ERR_TICKS])
+
+
+def frame(ax, scene, P, W):
+    # contours of the scene, the flight and its waypoints, limits on the sources and the flight
+    draw_contour(ax, scene)
+    ax.plot(W[:, 0], W[:, 1], "-", color="k", lw=1, zorder=5)
+    ax.scatter(W[:, 0], W[:, 1], s=18, marker="^", color="#1f77b4", edgecolors="k", linewidths=0.5, zorder=6)
+    xy = np.r_[P[:, :2], W[:, :2]]
+    lo, hi = xy.min(0) - 3, xy.max(0) + 3
+    ax.set_xlim(lo[0], hi[0]); ax.set_ylim(lo[1], hi[1]); ax.set_aspect("equal"); ax.set_xticks([]); ax.set_yticks([])
+
+
+def cells(ax, scene, P, e, cell=CELL):
+    # mean error per cell, light blue where no source is localized, empty cells filled from their neighbours
+    xy, ok = P[:, :2], np.isfinite(e)
+    x0, y0 = np.floor(xy.min(0) / cell) * cell
+    ex, ey = np.arange(x0, xy[:, 0].max() + cell, cell), np.arange(y0, xy[:, 1].max() + cell, cell)
+    nx, ny = len(ex) - 1, len(ey) - 1
+    ix = np.clip(((xy[:, 0] - x0) // cell).astype(int), 0, nx - 1)
+    iy = np.clip(((xy[:, 1] - y0) // cell).astype(int), 0, ny - 1)
+    n_all, cnt, tot = np.zeros((nx, ny)), np.zeros((nx, ny)), np.zeros((nx, ny))
+    np.add.at(n_all, (ix, iy), 1)
+    np.add.at(cnt, (ix[ok], iy[ok]), 1)
+    np.add.at(tot, (ix[ok], iy[ok]), e[ok])
+    M = np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
+    lost = (n_all > 0) & (cnt == 0)
+    inside = blocked(scene, ex, ey) & (n_all == 0)
+
+    def around(A, pad):                                       # the 8 cells around every cell
+        Q = np.pad(A, 1, constant_values=pad)
+        return np.stack([Q[1 + i:1 + i + nx, 1 + j:1 + j + ny] for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    while True:
+        nb = around(M, np.nan)
+        n_meas, n_lost = np.isfinite(nb).sum(0), around(lost, False).sum(0)
+        empty = np.isnan(M) & ~lost & ~inside
+        to_lost = empty & (n_lost >= n_meas) & (n_lost > 0)
+        to_mean = empty & ~to_lost & (n_meas >= 1)
+        if not (to_lost | to_mean).any():
+            break
+        M = np.where(to_mean, np.nansum(nb, 0) / np.maximum(n_meas, 1), M)
+        lost = lost | to_lost
+    ax.pcolormesh(ex, ey, np.where(lost, 1.0, np.nan).T, cmap=ListedColormap(["#9ecae1"]), zorder=1)
+    return ax.pcolormesh(ex, ey, np.log10(M).T, zorder=2, **LOG_ERR)
+
+
+def smoothed(ax, scene, P, e, sigma=SIGMA, step=1.0):
+    # Gaussian kernel mean of the error of the localized sources on a 1 m grid, not inside the buildings nor off the terrain
+    ok = np.isfinite(e)
+    xy, v = P[ok, :2], e[ok]
+    gx, gy = np.arange(xy[:, 0].min(), xy[:, 0].max() + step, step), np.arange(xy[:, 1].min(), xy[:, 1].max() + step, step)
+    GX, GY = np.meshgrid(gx, gy)
+    G = np.c_[GX.ravel(), GY.ravel()]
+    F = np.full(len(G), np.nan)
+    for i in range(0, len(G), 2048):
+        d2 = ((G[i:i + 2048, None, :] - xy[None]) ** 2).sum(-1)
+        w = np.exp(-0.5 * (d2 - d2.min(1, keepdims=True)) / sigma ** 2)
+        F[i:i + 2048] = (w * v).sum(1) / w.sum(1)
+    F[outside(scene, G[:, 0], G[:, 1])] = np.nan
+    return ax.pcolormesh(gx, gy, np.log10(F.reshape(GX.shape)), shading="nearest", zorder=2, **LOG_ERR)
+
+
 panels = [(scene, f) for scene in SCENES for f in MAP_FLIGHTS
           if (scene, "lawn100" if f == "lawn100" else "lawn", "test", "all" if f == "lawn100" else f) in M]
 scenes = list(dict.fromkeys(p[0] for p in panels))
 cols = [f for f in MAP_FLIGHTS if any(p[1] == f for p in panels)]
-fig, axes = plt.subplots(len(scenes), len(cols), figsize=(5.2 * len(cols), 4.8 * len(scenes)), squeeze=False)
-for a in axes.flat:
-    a.set_axis_off()
-for scene, f in panels:
-    traj, wp = ("lawn100", "all") if f == "lawn100" else ("lawn", f)
-    a = axes[scenes.index(scene), cols.index(f)]; a.set_axis_on()
-    d = M[(scene, traj, "test", wp)]
-    e, P = d["e"].values, d["true"]
-    ok = np.isfinite(e)
-    a.scatter(P[~ok, 0], P[~ok, 1], s=2, c="0.75")
-    sc_ = a.scatter(P[ok, 0], P[ok, 1], s=2, c=e[ok], cmap="viridis", vmin=0, vmax=np.percentile(e[ok], 95) if ok.any() else 1)
-    W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, wp)]
-    a.plot(W[:, 0], W[:, 1], "-o", c="k", lw=0.8, ms=2.5)
-    a.plot(*W[0, :2], "*", c="k", ms=12)
-    plt.colorbar(sc_, ax=a, shrink=0.7, label="3D error [m]")
-    a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
-    a.set_title(f"{scene}: {f}, {len(W)} wp, localized {ok.mean():.0%}, median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
-plt.tight_layout(); fig.savefig(OUT / "maps_test.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+
+
+def figure(kind):
+    # one figure: kind "sources", "cells" or "smoothed"
+    fig, axes = plt.subplots(len(scenes), len(cols), figsize=(5.4 * len(cols), 4.9 * len(scenes)), squeeze=False)
+    for a in axes.flat:
+        a.set_axis_off()
+    for scene, f in panels:
+        traj, wp = ("lawn100", "all") if f == "lawn100" else ("lawn", f)
+        a = axes[scenes.index(scene), cols.index(f)]; a.set_axis_on()
+        d = M[(scene, traj, "test", wp)]
+        e, P = d["e"].values, d["true"]
+        W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, wp)]
+        ok = np.isfinite(e)
+        if kind == "sources":
+            pc = a.scatter(P[ok, 0], P[ok, 1], c=np.log10(e[ok]), s=4, zorder=3, **LOG_ERR)
+            a.scatter(P[~ok, 0], P[~ok, 1], marker="x", s=8, color="0.6", zorder=3)
+        else:
+            pc = cells(a, scene, P, e) if kind == "cells" else smoothed(a, scene, P, e)
+        frame(a, scene, P, W)
+        err_colorbar(fig, a, pc, "3D error [m]" if kind == "sources" else "mean 3D error [m]")
+        a.set_title(f"{scene}: {f}, {len(W)} wp, localized {ok.mean():.0%}, median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
+    what = {"sources": "every test source (grey crosses: not localized)",
+            "cells": f"mean 3D error in cells of {CELL:g} x {CELL:g} m, empty cells filled from the neighbours (light blue: not localized)",
+            "smoothed": f"Gaussian smoothing of the 3D error of the localized sources, width {SIGMA:g} m"}[kind]
+    fig.suptitle(f"MUSIC4, {what}; grey: buildings", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"map_{kind}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+
+
+if not panels:
+    print("no MUSIC4 on the test sources of MAP_FLIGHTS yet")
+"""),
+    ("code", "if panels:\n    figure(\"sources\")"),
+    ("code", "if panels:\n    figure(\"cells\")"),
+    ("code", "if panels:\n    figure(\"smoothed\")"),
+    ("md", r"""
+## 5. Plan and height
+Test sources, `lawn20x20`, `lawn40x40` and `lawn100`. Median horizontal (solid) and vertical (dashed) error of the
+localized sources against the distance in plan from the nearest waypoint of the flight, in bins of `BIN` m (bins with
+fewer than 20 sources are left out).
+"""),
+    ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
+BIN = 3.0
+panels = [(scene, f) for scene in SCENES for f in MAP_FLIGHTS
+          if (scene, "lawn100" if f == "lawn100" else "lawn", "test", "all" if f == "lawn100" else f) in M]
+scenes = list(dict.fromkeys(p[0] for p in panels))
+fig, axes = plt.subplots(1, len(scenes), figsize=(5.4 * len(scenes), 4.2), squeeze=False, sharey=True)
+rows = []
+for ax, scene in zip(axes[0], scenes):
+    for i, f in enumerate([p[1] for p in panels if p[0] == scene]):
+        traj, wp = ("lawn100", "all") if f == "lawn100" else ("lawn", f)
+        d = M[(scene, traj, "test", wp)]
+        W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, wp)]
+        dist = np.linalg.norm(d["true"][:, None, :2] - W[None, :, :2], axis=2).min(1)
+        ok = np.isfinite(d["e2d"])
+        edges = np.arange(0, dist[ok].max() + BIN, BIN)
+        mid, h, v = [], [], []
+        for a, b in zip(edges[:-1], edges[1:]):
+            m = ok & (dist >= a) & (dist < b)
+            if m.sum() >= 20:
+                mid.append((a + b) / 2); h.append(np.median(d["e2d"][m])); v.append(np.median(d["ez"][m]))
+                rows.append(dict(scene=scene, flight=f, distance=f"{a:.0f}-{b:.0f} m", sources=int(m.sum()), median_2d=h[-1], median_vert=v[-1]))
+        c = plt.get_cmap("tab10")(i)
+        ax.plot(mid, h, "-o", c=c, ms=3, label=f"{f} plan")
+        ax.plot(mid, v, "--s", c=c, ms=3, label=f"{f} height")
+    ax.set(title=scene, xlabel="distance in plan from the nearest waypoint [m]")
+    ax.grid(True, alpha=0.3); ax.legend(loc="upper right", fontsize=7)
+axes[0, 0].set_ylabel("median error [m]")
+plt.tight_layout(); fig.savefig(OUT / "plan_height.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+H = pd.DataFrame(rows)
+H.to_csv(OUT / "plan_height.csv", index=False)
+display(H.style.format({"median_2d": "{:.2f}", "median_vert": "{:.2f}"}).hide(axis="index"))
+""")),
+    ("md", r"""
+## 6. Every flight on the cells map
+The discrete map of section 4 (mean 3D error in cells of `CELL` m, empty cells filled, light blue: not localized) for
+every flight that has MUSIC4 on the test sources: one figure per scene, the flights in the order of the table.
+"""),
+    ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
+for scene in SCENES:
+    keys = sorted([k for k in M if k[0] == scene and k[2] == "test"],
+                  key=lambda k: ORDER.index(flight_name(k[1], k[3])) if flight_name(k[1], k[3]) in ORDER else 99)
+    if not keys:
+        continue
+    ncol = min(4, len(keys)); nrow = int(np.ceil(len(keys) / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(5.4 * ncol, 4.9 * nrow), squeeze=False)
+    for a in axes.flat:
+        a.set_axis_off()
+    for a, (sc_, traj, s_, wp) in zip(axes.flat, keys):
+        a.set_axis_on()
+        d = M[(sc_, traj, s_, wp)]
+        e, P = d["e"].values, d["true"]
+        W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, wp)]
+        ok = np.isfinite(e)
+        pc = cells(a, scene, P, e)
+        frame(a, scene, P, W)
+        err_colorbar(fig, a, pc, "mean 3D error [m]")
+        a.set_title(f"{flight_name(traj, wp)}, {len(W)} wp, localized {ok.mean():.0%}, "
+                    f"median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
+    fig.suptitle(f"MUSIC4, {scene}: mean 3D error in cells of {CELL:g} x {CELL:g} m on every flight "
+                 "(light blue: not localized; grey: buildings)", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"cells_{scene}_flights.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
 ]
 

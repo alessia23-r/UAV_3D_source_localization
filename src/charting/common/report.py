@@ -31,13 +31,28 @@ def errors(folder):
     return pd.Series(z["e3d"].mean(0), index=z["ids"])
 
 
-def music(scenario, waypoints, which="test", whole=False):
-    """(estimates, 3D error) of MUSIC4 per source, None if there is no file; NaN: not localized.
+def music_file(scenario, waypoints, which="test", whole=False):
+    """The MUSIC4 file of these waypoints, None if there is none.
     whole: the waypoints are all those of the scenario, so the file without their name is good too."""
     d = ROOT / "results" / "music"
     names = ([f"{scenario}_{which}_{waypoints}"] if waypoints != "all" else []) + ([f"{scenario}_{which}"] if whole or waypoints == "all" else [])
-    f = next((d / f"{n}.npz" for n in names if (d / f"{n}.npz").exists()), None)
+    return next((d / f"{n}.npz" for n in names if (d / f"{n}.npz").exists()), None)
+
+
+def music(scenario, waypoints, which="test", whole=False):
+    """(estimates, 3D error) of MUSIC4 per source, None if there is no file; NaN: not localized."""
+    f = music_file(scenario, waypoints, which, whole)
     if f is None:
         return None
     z = np.load(f)
     return pd.DataFrame(z["est"], index=z["ids"]), pd.Series(np.linalg.norm(z["est"] - z["true"], axis=1), index=z["ids"])
+
+
+def music_hv(scenario, waypoints, which="test", whole=False):
+    """Horizontal (e2d) and vertical (ez) error of MUSIC4 per source, None if there is no file; NaN: not localized."""
+    f = music_file(scenario, waypoints, which, whole)
+    if f is None:
+        return None
+    z = np.load(f)
+    d = z["est"] - z["true"]
+    return pd.DataFrame(dict(e2d=np.linalg.norm(d[:, :2], axis=1), ez=np.abs(d[:, 2])), index=z["ids"])
