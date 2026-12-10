@@ -1,5 +1,5 @@
 """
-Builds notebooks/06_complexity.ipynb (run from the repo root: python notebooks/make/make_06_complexity.py).
+Builds notebooks/07_complexity.ipynb (run from the repo root: python notebooks/make/make_07_complexity.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -14,7 +14,7 @@ def when(cond, missing, code):
 
 CELLS = [
     ("md", r"""
-# 06 Complexity
+# 07 Complexity
 How much network is needed. The complexity of a model is measured in three ways (`src/charting/common/complexity.py`):
 - **parameters**: how large the network is;
 - **FLOP**: operations to place one source in the chart; `max` when every waypoint is usable, `mean` with the mean number of usable waypoints of
@@ -188,5 +188,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("06_complexity.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"06_complexity written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("07_complexity.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"07_complexity written, {len(CELLS)} cells")

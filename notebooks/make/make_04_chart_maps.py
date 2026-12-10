@@ -1,5 +1,5 @@
 """
-Builds notebooks/03_chart_maps.ipynb (run from the repo root: python notebooks/make/make_03_chart_maps.py).
+Builds notebooks/04_chart_maps.ipynb (run from the repo root: python notebooks/make/make_04_chart_maps.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time.
 """
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 
 CELLS = [
     ("md", r"""
-# 03 Chart maps
+# 04 Chart maps
 What the charts of the final models look like (`src/charting/common/final.py`): the architecture chosen for all the scenes (`choice.py`), on every trajectory, next to MUSIC4 on
 the same test sources and waypoints. Every dot is a source, coloured by its true position in plan (hue = direction from the centre of the sources,
 brightness = distance), so a good chart shows the same rainbow, possibly turned or mirrored.
@@ -120,5 +120,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("03_chart_maps.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"03_chart_maps written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("04_chart_maps.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"04_chart_maps written, {len(CELLS)} cells")

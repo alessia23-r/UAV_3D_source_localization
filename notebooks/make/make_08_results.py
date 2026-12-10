@@ -1,5 +1,5 @@
 """
-Builds notebooks/07_results.ipynb (run from the repo root: python notebooks/make/make_07_results.py).
+Builds notebooks/08_results.ipynb (run from the repo root: python notebooks/make/make_08_results.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -14,9 +14,9 @@ def when(cond, missing, code):
 
 CELLS = [
     ("md", r"""
-# 07 Results
+# 08 Results
 Final results on the test sources, which were never used before (`src/charting/common/final.py`). The architecture is the same in every scene, chosen with the cross
-validation (`05_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine of that scene.
+validation (`06_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine of that scene.
 
 1. **The models on the serpentine** of the tuning, against MUSIC4 and the supervised reference (the same architecture taught with all the true positions).
 2. **The chosen model on every trajectory**, against MUSIC4 and the supervised reference: both networks are trained again for each flight, with the same hyperparameters.
@@ -216,5 +216,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("07_results.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"07_results written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("08_results.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"08_results written, {len(CELLS)} cells")

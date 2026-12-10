@@ -1,4 +1,4 @@
-"""What the notebooks 03 and 07 read: the final models and MUSIC4 on the same sources and waypoints."""
+"""What the notebooks 04 and 08 read: the final models and MUSIC4 on the same sources and waypoints."""
 import json
 
 import numpy as np

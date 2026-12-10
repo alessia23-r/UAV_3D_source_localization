@@ -1,5 +1,5 @@
 """
-Builds notebooks/05_validation.ipynb (run from the repo root: python notebooks/make/make_05_validation.py).
+Builds notebooks/06_validation.ipynb (run from the repo root: python notebooks/make/make_06_validation.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -14,8 +14,8 @@ def when(cond, missing, code):
 
 CELLS = [
     ("md", r"""
-# 05 Validation
-The best trial of every study of the tuning (`04_tuning`), checked before the test sources are used. The best of many trials on the same
+# 06 Validation
+The best trial of every study of the tuning (`05_tuning`), checked before the test sources are used. The best of many trials on the same
 validation sources can be there by luck, so here every model is measured again.
 
 1. **Calibration network**: the small network from the chart to x, y, z, chosen for every model with the known sources only
@@ -299,5 +299,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("05_validation.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"05_validation written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("06_validation.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"06_validation written, {len(CELLS)} cells")

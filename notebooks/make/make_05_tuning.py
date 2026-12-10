@@ -1,5 +1,5 @@
 """
-Builds notebooks/04_tuning.ipynb (run from the repo root: python notebooks/make/make_04_tuning.py).
+Builds notebooks/05_tuning.ipynb (run from the repo root: python notebooks/make/make_05_tuning.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -14,7 +14,7 @@ def when(cond, missing, code):
 
 CELLS = [
     ("md", r"""
-# 04 Tuning
+# 05 Tuning
 The studies of the hyperparameter tuning (`src/charting/common/tuning.py`, rules in `experiments/tuning.json`): one per scenario,
 pipeline (`csi`, `feat`) and head (`mlp`, `gru`, `lstm`, `tf`). A trial is one trained network; the study looks for the lowest median
 3D error on the validation sources. The test sources are never used here.
@@ -158,7 +158,7 @@ plt.tight_layout(); save(fig, "progress.png"); plt.show()
     ("md", r"""
 ## 3. Best trial of every study
 Errors on the validation sources, mean over the 3 draws of the known sources. The best of 50 trials on the same sources is a little
-optimistic: the comparison between the models is in `05_validation`. MUSIC4: only the sources it localizes, their share in `localized`.
+optimistic: the comparison between the models is in `06_validation`. MUSIC4: only the sources it localizes, their share in `localized`.
 """),
     ("code", when("BEST", "no completed trial yet", r"""
 rows = []
@@ -280,5 +280,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("04_tuning.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"04_tuning written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("05_tuning.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"05_tuning written, {len(CELLS)} cells")
