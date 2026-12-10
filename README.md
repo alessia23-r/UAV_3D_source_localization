@@ -15,9 +15,10 @@ in `configs/scenarios.json`. Every scene has one set of sources shared by all it
   - `urbandlr`: the DLR campus, 12 buildings and a tower on the real terrain, about 308 x 286 m. Raw: `DLR_Geom_3.stl` (DLR, mm);
     concrete buildings, 110 glass windows on 4 buildings.
   The raw files go in `data/raw/` (not in git: the OBJ is 728 MB).
-- trajectories (`src/scene/trajectory.py`): `circle` (20 m, radius 1/3 of the area, a waypoint every 10 m of arc),
-  `circle100` (the same at 100 m), `lawn` (serpentine at 20 m, 20 x 20 m grid in every
-  scene). Subsets without new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` and the named subsets of the
+- trajectories (`src/scene/trajectory.py`): `lawn` (serpentine at 20 m, 20 x 20 m grid in every scene), `lawn100`
+  (100 m, over the grid nodes of `lawn40x40` of `lawn`: the two differ only in height) and `circle` (20 m, radius 1/3
+  of the area, a waypoint every 10 m of arc), only for the preliminary screening, whose data are in `old/preliminary/`
+  (`notebooks/preliminary/` reads them there). Subsets without new ray tracing (`src/common/waypoints.py`): `lawn<L>x<S>` and the named subsets of the
   layout (`configs/scenarios.json`). The synthetic city of the first datasets (`urbansynth`) is in `old/`.
 - `src/scene/layout.py`: sources of the scene and waypoints -> `scenes/<scene>/layouts/<trajectory>.npz`.
 Check against the first version of the thesis: `plain` is identical file by file; in `rural` the

@@ -7,14 +7,16 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
                                           height above the ground under the first waypoint), the format read by
                                           src/dataset/generate.py; one key per named subset of the trajectory (street,
                                           ...): indices of its waypoints, in flight order
-A trajectory may override its parameters for one scene (per_scene); a route trajectory takes the vertices of the scene
+A trajectory may override its parameters for one scene (per_scene); a nodes trajectory flies over the grid nodes of a
+coarser subset of another serpentine (lawn100: the nodes of lawn40x40 of lawn, at 100 m), so the two flights differ only
+in height; a route trajectory takes the vertices of the scene
 (routes) and exists only for the scenes listed there. A named subset (subsets) is given per scene as
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
 ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
 "sides": "NE" only those sides of the ring, contiguous, e.g. an L; with "near": [x, y] only the building nearest to
 that point, and only that one is kept at margin: the others may be flown over) or as {"corner": "NW", "frac": 0.5} (the waypoints of lawn20x20 in that corner of the flight), {"half": "W"} (the
 west half of lawn20x20), {"perimeter": true} (the border of lawn20x20), {"corners": true} (its 4 corners),
-{"square": 20} (a square of that side centred on the area, on the traced grid), {"free": true} (the waypoints of
+{"square": 20} (a square of that side on the traced grid, the nearest to the centre of the area), {"free": true} (the waypoints of
 lawn20x20 at least margin from every building) or {"streets": "NW-SE"} (one pass between two sides or corners
 along the streets, never over a building); {"rect": [x0, x1, y0, y1]} (the closed
 rectangle through those grid lines, from its north west corner, not checked against the buildings); "drop_first" and
@@ -23,7 +25,7 @@ building stops the build. In a scene with an irregular outline and tall building
 drone flies only over the delivered terrain and around the buildings that reach its height (trajectory.go_around).
 Every file is written once and loaded afterwards (--force to rebuild). The scene itself is built first if missing.
 
-    python -m src.scene.layout plain_circle [--force]
+    python -m src.scene.layout plain_lawn [--force] [--subsets]
 """
 import argparse
 import importlib
@@ -39,7 +41,7 @@ CONFIG = json.loads((ROOT / "configs" / "scenarios.json").read_text())
 
 
 def split(name):
-    """'plain_circle' -> ('plain', 'circle')."""
+    """'plain_lawn100' -> ('plain', 'lawn100')."""
     scene, _, traj = name.partition("_")
     if scene not in CONFIG["scenes"] or traj not in CONFIG["trajectories"]:
         raise ValueError(f"{name}: unknown scene or trajectory (configs/scenarios.json)")
@@ -84,6 +86,16 @@ def grid_values(v, tol=0.5):
     """The coordinates of the grid lines along one axis: values shared by more than two waypoints (not the detours)."""
     u, n = np.unique(v.round(1), return_counts=True)
     return u[n > 2]
+
+
+def grid_nodes(W, which, scenario=None):
+    """The waypoints of the serpentine subset which (lawn<L>x<S>) that lie on its grid, in its flight order, without the
+    detours around the buildings."""
+    from src.common.waypoints import select
+    k = select(W, which, scenario)
+    xs, ys = grid_values(W[:, 0]), grid_values(W[:, 1])
+    on = lambda v, g: np.abs(v[:, None] - g[None]).min(1) < 0.05
+    return W[k[on(W[k, 0], xs) & on(W[k, 1], ys)]].copy()
 
 
 def around(W, fp, margin, k=0, sides="SENW", near=None):
@@ -140,11 +152,17 @@ def corners(W):
 
 
 def square(W, side):
-    """Closed square of the given side centred on the flown area, its waypoints on the traced grid."""
+    """Closed square of the given side on the traced grid, the one whose centre is nearest to the centre of the flown
+    area (on a tie the west and south one)."""
     lo, hi = W[:, :2].min(0), W[:, :2].max(0)
-    c, h = (lo + hi) / 2, side / 2
-    return on_route(W, [[c[0] - h, c[1] + h], [c[0] + h, c[1] + h], [c[0] + h, c[1] - h], [c[0] - h, c[1] - h],
-                        [c[0] - h, c[1] + h]])
+    c = (lo + hi) / 2
+
+    def first(g, ci):                                         # lower side of the square along one axis
+        ok = [v for v in g if np.abs(g - (v + side)).min() < 0.05]
+        return min(ok, key=lambda v: (round(abs(v + side / 2 - ci), 1), v))
+    x0, y0 = first(grid_values(W[:, 0]), c[0]), first(grid_values(W[:, 1]), c[1])
+    x1, y1 = x0 + side, y0 + side
+    return on_route(W, [[x0, y1], [x1, y1], [x1, y0], [x0, y0], [x0, y1]])
 
 
 def streets(W, fp, margin, ends="NW-SE"):
@@ -270,25 +288,38 @@ def scene_sources(scene, force=False):
     return xy, h
 
 
-def make(name, force=False):
+def make(name, force=False, only_subsets=False):
     scene, traj = split(name)
     f = ROOT / "scenes" / scene / "layouts" / f"{traj}.npz"
+    if f.exists() and only_subsets:                           # new named subsets, the waypoints and sources unchanged
+        z = dict(np.load(f))
+        z = {k: v for k, v in z.items() if k in ("sources", "heights", "waypoints")}
+        extra = subsets(z["waypoints"], builder(scene), scene, traj)
+        np.savez(f, **z, **extra)
+        print(f"{name}: subsets {', '.join(f'{k} ({len(v)} wp)' for k, v in extra.items())} -> {f}")
+        return f
     if f.exists() and not force:
         return f
     B = builder(scene)
     B.build()
     xy, h = scene_sources(scene, force)
     p = params(scene, traj)
-    W = waypoints(B.area(), p.pop("kind"), **p)
+    kind = p.pop("kind")
+    if kind == "nodes":                                       # the nodes of a coarser grid of another serpentine
+        base = f"{scene}_{p['of']}"
+        W = grid_nodes(np.load(make(base))["waypoints"], p["grid"], base)
+        W[:, 2] = p["alt"]
+    else:
+        W = waypoints(B.area(), kind, **p)
     if hasattr(B, "free_flight"):                             # irregular terrain, tall buildings
-        n = len(W)
-        if traj == "lawn":                                    # first line forwards or backwards: the shorter flight
+        n, step = len(W), p.get("wp", 40.0)
+        if kind == "lawn":                                    # first line forwards or backwards: the shorter flight
             k = 0 if p.get("along") == "v" else 1
-            Q = [fly_free(w, B, scene, p["wp"], False, np.unique(w[:, k].round(2), return_inverse=True)[1])
+            Q = [fly_free(w, B, scene, step, False, np.unique(w[:, k].round(2), return_inverse=True)[1])
                  for w in (W, waypoints(B.area(), "lawn", **p, flip=True))]
             W = min(Q, key=lambda w: np.linalg.norm(np.diff(w[:, :2], axis=0), axis=1).sum())
         else:
-            W = fly_free(W, B, scene, p["wp"], closed=traj.startswith("circle"))
+            W = fly_free(W, B, scene, step, closed=kind == "circle")
         print(f"{name}: {n} waypoints -> {len(W)}, over the ground and around the tall buildings")
     extra = subsets(W, B, scene, traj)
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -301,5 +332,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--subsets", action="store_true", help="only the named subsets again, waypoints and sources unchanged")
     a = ap.parse_args()
-    make(a.scenario, a.force)
+    make(a.scenario, a.force, a.subsets)

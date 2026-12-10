@@ -14,12 +14,12 @@ comparison on the test sources comes later in its own notebook.
 
 An architecture is a row encoder (the same small network on the link of every waypoint: `mlp`, `linear`, `cnn`,
 `array` or `none`) plus a head across the waypoints (`mlp`, `cnn`, `gru`, `lstm`, `tf`), named `<row>_<head>`
-(`src/charting/common/blocks.py`). Every run in `results/charting/` is read again at every *Run All*, so the
+(`src/charting/common/blocks.py`). Every run in `old/preliminary/results/charting/` is read again at every *Run All*, so the
 tables and figures grow as the runs finish; nothing has to be regenerated.
 
 `WP` in the next cell chooses the runs to compare by the waypoints they used: `"half_right"` (right half of the
 circle) or `"all"` (whole circle). MUSIC4 on the same waypoints is the reference line. Figures are saved in
-`results/report/models/<WP>/`.
+`old/preliminary/results/report/models/<WP>/`.
 """),
     ("code", r"""
 import os, sys, json
@@ -28,6 +28,10 @@ ROOT = Path.cwd()
 while not (ROOT / "src").is_dir() and ROOT != ROOT.parent:
     ROOT = ROOT.parent
 os.chdir(ROOT); sys.path.insert(0, str(ROOT))
+OLD = ROOT / "old" / "preliminary"                   # data and results of the screening on the circle
+import src.receiver.make_received as _MR, src.charting.common.data as _DA, src.charting.common.evaluate as _EV
+_MR.IN_DIR, _MR.OUT_DIR = OLD / "data" / "datasets", OLD / "data" / "received"
+_DA.ROOT, _DA.CACHE, _EV.RES = OLD, OLD / "data" / "inputs", OLD / "results"
 
 import numpy as np
 import pandas as pd
@@ -45,7 +49,7 @@ SCEN = ["plain_circle", "rural_circle"]
 PIPES = ["csi", "feat"]
 ROW_COL = {"array": "#2a78d6", "cnn": "#2a9d8f", "mlp": "#d6452a", "linear": "#7b3fbf", "none": "0.45"}
 HEAD_MK = {"mlp": "o", "gru": "s", "lstm": "D", "tf": "^", "cnn": "v"}
-OUT = ROOT / "results" / "report" / "models" / WP
+OUT = OLD / "results" / "report" / "models" / WP
 OUT.mkdir(parents=True, exist_ok=True)
 pd.set_option("display.width", 200)
 
@@ -64,7 +68,7 @@ def plain_log(ax, axis="x"):
 def scan():
     # one row per finished charting run (metrics.json), with its config
     rows = []
-    for f in sorted((ROOT / "results" / "charting").glob("*/*/*/metrics.json")):
+    for f in sorted((OLD / "results" / "charting").glob("*/*/*/metrics.json")):
         d = f.parent
         sc, p, name = d.parts[-3], d.parts[-2], d.name
         m = json.loads(f.read_text())
@@ -80,7 +84,7 @@ def scan():
 
 
 def music_median(sc):
-    f = ROOT / "results" / "music" / f"{sc}_val{'' if WP == 'all' else '_' + WP}.npz"
+    f = OLD / "results" / "music" / f"{sc}_val{'' if WP == 'all' else '_' + WP}.npz"
     if not f.exists():
         return np.nan
     z = np.load(f)

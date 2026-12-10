@@ -42,6 +42,19 @@ def test_lawn_subsets():
         select(w, "lawn7")
 
 
+def test_grid_nodes():
+    """lawn100 flies over the nodes of lawn40x40 of the serpentine at 20 m, in the same order, without detours."""
+    from shapely.geometry import box
+    from src.scene.layout import grid_nodes
+    from src.common.waypoints import select
+    w = T.lawn(square(130.0), alt=20.0, line=20.0, wp=20.0, along="v", shift=5.0)
+    g = T.go_around(w, box(-1, -1, 131, 131).difference(box(40, 35, 55, 65)), 20.0)      # a detour on one line
+    n = grid_nodes(g, "lawn40x40")
+    want = [p for p in w[select(w, "lawn40x40"), :2] if not (40 < p[0] < 55 and 35 < p[1] < 65)]
+    assert np.allclose(n[:, :2], want)
+    assert np.array_equal(select(n, "lawn40x40"), np.arange(len(n)))
+
+
 @pytest.mark.parametrize("name", list(REF))
 def test_layout_as_reference(name):
     if name in NEEDS and not NEEDS[name].exists():
@@ -53,7 +66,7 @@ def test_layout_as_reference(name):
 
 
 def test_names():
-    assert split("rural_lawn") == ("rural", "lawn") and split("plain_circle100") == ("plain", "circle100")
+    assert split("rural_lawn") == ("rural", "lawn") and split("plain_lawn100") == ("plain", "lawn100")
     with pytest.raises(ValueError):
         split("rural_nothing")
 
@@ -88,17 +101,18 @@ def test_urbandlr_windows():
     assert len(M["windows_glass"][1]) == 220 and len(n) == 13 and sorted(x for x in n if x) == [14, 28, 32, 36]
 
 
-@pytest.mark.parametrize("traj", ["circle", "circle100", "lawn"])
+@pytest.mark.parametrize("traj", ["circle", "lawn", "lawn100"])
 def test_urbandlr_flight(traj):
     """The whole path, not only the waypoints, stays over the ground and away from what reaches the flight height."""
     from shapely.geometry import LineString, Polygon
     from src.dataset.terrain import Terrain
     from src.scene import build_urbandlr as U
     W = np.load(make(f"urbandlr_{traj}"))["waypoints"]
-    P = np.r_[W[:, :2], W[:1, :2]] if traj != "lawn" else W[:, :2]
+    P = np.r_[W[:, :2], W[:1, :2]] if traj == "circle" else W[:, :2]
     z = Terrain(U.OUT / "terrain_grid.npz").ground_z(*W[0, :2]) + W[0, 2]
     path, tall = LineString(P), U.tall(z - U.CLEARANCE)
-    assert Polygon(U.outline().exterior).contains(path) and np.linalg.norm(np.diff(P, axis=0), axis=1).max() < 36
+    assert Polygon(U.outline().exterior).contains(path)
+    assert traj == "lawn100" or np.linalg.norm(np.diff(P, axis=0), axis=1).max() < 36   # lawn100: no node where lawn has none
     assert tall.is_empty or path.distance(tall) > U.FLIGHT_MARGIN - 0.1
     assert path.distance(U.tall(30.0)) > U.FLIGHT_MARGIN - 0.1             # the tower, at every height
 
@@ -122,8 +136,8 @@ def test_lawn_subsets_urbandlr():
 
 
 @pytest.mark.parametrize("scene,n,subsets", [("plain", 36, dict(half=18, corners=4, square=4)),
-                                             ("rural", 60, dict(street=22, lshape=12, half=30, corners=4)),
-                                             ("urbandlr", 190, dict(street=13, cross=12, around6=13, half=102, perimeter=49, corners=4))])
+                                             ("rural", 60, dict(street=22, lshape=12, half=30, corners=4, square=4)),
+                                             ("urbandlr", 190, dict(street=13, cross=12, around6=13, half=102, perimeter=49, corners=4, square=4))])
 def test_grid_20(scene, n, subsets):
     """The serpentine is on the 20 x 20 m grid in every scene, flown in the order of lawn20x20."""
     from src.common.waypoints import select

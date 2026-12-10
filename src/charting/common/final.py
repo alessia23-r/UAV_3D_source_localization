@@ -8,7 +8,7 @@ and measured on the test sources.
     python -m src.charting.common.final --scene rural                     the chosen model on every trajectory
     python -m src.charting.common.final --scene rural --all-models        also the other models, on the serpentine only
     python -m src.charting.common.final --scene rural --supervised        also the supervised reference, on every trajectory
-    python -m src.charting.common.final --run <folder> --scenario plain_circle --waypoints half_right --test        a short try
+    python -m src.charting.common.final --run <folder> --scenario plain_lawn --waypoints half --test        a short try
 
 One network at a time on every visible GPU; the same command again does what is missing.
 
@@ -37,8 +37,8 @@ def trajectories(scene, main):
     from src.scene.layout import make
     z = np.load(make(f"{scene}_lawn"))
     named = [k for k in z.files if k not in ("sources", "heights", "waypoints")]
-    lawn = [main] + [w for w in ["lawn20x20"] if w != main] + named
-    return [(f"{scene}_lawn", w) for w in lawn] + [(f"{scene}_circle", "all"), (f"{scene}_circle100", "all")]
+    lawn = [main] + [w for w in ["lawn20x20", "lawn40x40"] if w != main] + named
+    return [(f"{scene}_lawn", w) for w in lawn] + [(f"{scene}_lawn100", "all")]          # lawn40x40 and lawn100: same nodes, 20 and 100 m
 
 
 def final_config(run, scenario, waypoints, test=False):

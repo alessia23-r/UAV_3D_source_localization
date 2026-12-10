@@ -16,10 +16,10 @@ choice: MUSIC4 as the reference, then the charting pipelines (csi, feat), their 
 
 Metrics of the 3D error per source: number of localised sources, median (with its 95% bootstrap interval), p90,
 p95, RMSE, MAE, 2D and vertical median, CDF; chart quality of the charting runs: TW, CT, KS. Figures are saved in
-`results/report/` (`results/report/<waypoints>/` for a waypoint subset). Everything missing is skipped.
+`old/preliminary/results/report/` (`old/preliminary/results/report/<waypoints>/` for a waypoint subset). Everything missing is skipped.
 
 **Waypoints** (`WP` in the next cell, `src/common/waypoints.py`): `"all"` the whole circle, `"half_right"` only
-the waypoints on the right half of the circle, the others switched off (MUSIC4 `results/music/<scenario>_val_half_right.npz`,
+the waypoints on the right half of the circle, the others switched off (MUSIC4 `old/preliminary/results/music/<scenario>_val_half_right.npz`,
 charting runs `half_<architecture>_M_s0`). The switched off waypoints are not drawn and the trajectory is only the
 kept arc.
 """),
@@ -30,6 +30,10 @@ ROOT = Path.cwd()
 while not (ROOT / "src").is_dir() and ROOT != ROOT.parent:
     ROOT = ROOT.parent
 os.chdir(ROOT); sys.path.insert(0, str(ROOT))
+OLD = ROOT / "old" / "preliminary"                   # data and results of the screening on the circle
+import src.receiver.make_received as _MR, src.charting.common.data as _DA, src.charting.common.evaluate as _EV
+_MR.IN_DIR, _MR.OUT_DIR = OLD / "data" / "datasets", OLD / "data" / "received"
+_DA.ROOT, _DA.CACHE, _EV.RES = OLD, OLD / "data" / "inputs", OLD / "results"
 
 import numpy as np
 import pandas as pd
@@ -49,7 +53,7 @@ PRE, MTAG = ("", "") if WP == "all" else ("half_", f"_{WP}")   # run prefix and 
 
 SCEN = ["plain_circle", "rural_circle"]   # urbandlr_circle when its geometry is final
 COL = {"plain_circle": "#2a78d6", "rural_circle": "#d6452a", "urbandlr_circle": "#7b3fbf"}
-OUT = ROOT / "results" / "report" / ("" if WP == "all" else WP)
+OUT = OLD / "results" / "report" / ("" if WP == "all" else WP)
 OUT.mkdir(parents=True, exist_ok=True)
 pd.set_option("display.width", 200)
 
@@ -251,13 +255,13 @@ if REC:
 """),
     ("md", r"""
 ## V.1 MUSIC4 on the validation sources
-MUSIC4 (`results/music/<scenario>_val.npz`): the 4 strongest usable waypoints of each source, angles of arrival,
+MUSIC4 (`old/preliminary/results/music/<scenario>_val.npz`): the 4 strongest usable waypoints of each source, angles of arrival,
 then the position. Sources with fewer than 4 usable waypoints are not localised.
 """),
     ("code", r"""
 MUSIC, rows = {}, []
 for sc in SCEN:
-    f = ROOT / "results" / "music" / f"{sc}_val{MTAG}.npz"
+    f = OLD / "results" / "music" / f"{sc}_val{MTAG}.npz"
     if not f.exists():
         print(f"{sc}: MUSIC4 on val not there yet (python -m src.music.run {sc} --set val --waypoints {WP}), skipped")
         continue
@@ -417,7 +421,7 @@ def screening(p, size="M"):
     for sc in SCEN:
         for loss, pre in LOSSES.items():
             for a in ARCH:
-                d = ROOT / "results" / "charting" / sc / p / f"{PRE}{pre}{a}_{size}_s0"
+                d = OLD / "results" / "charting" / sc / p / f"{PRE}{pre}{a}_{size}_s0"
                 if not (d / "errors.npz").exists():
                     continue
                 e3, e2, ez = load_run(sc, f"{p}/{d.name}")

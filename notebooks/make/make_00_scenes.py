@@ -12,9 +12,11 @@ The scenes and the layouts of the scenarios (`configs/scenarios.json`): meshes (
 the sources and the drone trajectories. The scene and the layout are built if missing (`src/scene/layout.py`).
 
 Trajectories, all planar (height measured from the ground under the first waypoint):
-- `circle`: orbit at 20 m, a waypoint every 10 m of arc (the first datasets);
-- `circle100`: the same orbit at 100 m;
-- `lawn`: serpentine at 20 m on a 20 x 20 m grid, lines along y, the same in every scene (also called `lawn20x20`).
+- `lawn`: serpentine at 20 m on a 20 x 20 m grid, lines along y, the same in every scene (also called `lawn20x20`);
+- `lawn100`: serpentine at 100 m over the nodes of `lawn40x40` of `lawn` (same points, same order, no detours), so
+  `lawn40x40` and `lawn100` differ only in height.
+
+The circle of the first datasets is used only by the screening (`notebooks/preliminary/`, data in `old/preliminary/`).
 
 In `urbandlr` the drone stays over the delivered terrain and goes around the buildings that reach its height
 (red in the top views: the tower and building 6); the lines of its serpentine run along y.
@@ -56,14 +58,14 @@ from src.scene.meshio import read_ply, sizes, sides, footprints
 from src.common.waypoints import select, NAMED
 
 SCENES = ["plain", "rural", "urbandlr"]
-TRAJ = ["circle", "circle100", "lawn"]
+TRAJ = ["lawn", "lawn100"]
 MAX_SOURCES = 5000
 OUT = ROOT / "results" / "scenes"
 OUT.mkdir(parents=True, exist_ok=True)
 EARTH = matplotlib.colors.LinearSegmentedColormap.from_list("earth", ["#d8cfa4", "#9c8a55", "#6e5c32"])  # terrain, low to high
 COLORS = {"ground": "#8fae6b", "paved": "#9a9a9a", "concrete": "#c9b9a6", "glass": "#1f77e6"}
-STYLE = {"lawn20x20": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "circle": dict(c="#e8590c", lw=1.4, ms=3.5),
-         "circle100": dict(c="#e8590c", lw=1.4, ms=3.5, ls="--"),
+STYLE = {"lawn20x20": dict(c="#1f77b4", lw=0.7, ms=2, alpha=0.6), "lawn40x40": dict(c="#e8590c", lw=1.4, ms=3.5),
+         "lawn100": dict(c="#e8590c", lw=1.4, ms=3.5, ls="--"),
          "street": dict(c="#2ca02c", lw=3, ms=4), "lshape": dict(c="#9467bd", lw=2, ms=4)}
 """),
     ("md", "## Helpers"),
@@ -100,10 +102,6 @@ def subsample(S):
     return S[np.sort(np.random.default_rng(0).choice(len(S), MAX_SOURCES, replace=False))]
 
 
-def closed(name, W):
-    return np.r_[W, W[:1]] if name.startswith("circle") else W
-
-
 DATA = {}                                             # scene -> meshes, sources, {trajectory: waypoints}, {subset: idx}
 for scene in SCENES:
     try:
@@ -119,6 +117,7 @@ for scene in SCENES:
         S, Ws[t], sub = points(f"{scene}_{t}", g)
         subs.update({k: (t, v) for k, v in sub.items()})
     subs["lawn20x20"] = ("lawn", select(Ws["lawn"], "lawn20x20"))
+    subs["lawn40x40"] = ("lawn", select(Ws["lawn"], "lawn40x40"))
     DATA[scene] = (M, S, Ws, subs)
     print(f"{scene}: {len(S)} sources, " + ", ".join(f"{t} {len(W)} wp at {W[0, 2]:.1f} m" for t, W in Ws.items())
           + "".join(f", {k} {len(v)} wp of {t}" for k, (t, v) in subs.items()))
@@ -166,7 +165,8 @@ if "urbandlr" in DATA:                                # plan of urbandlr: buildi
     ("md", r"""
 ## 1. Top views
 One figure per trajectory or subset: terrain height (earth tones), buildings (grey), windows (blue), sources (green),
-waypoints in flight order. Red: buildings the drone goes around. `circle100` has the same top view as `circle` (only the height changes).
+waypoints in flight order. Red: buildings the drone goes around. `lawn100` has the nodes of `lawn40x40` (only the height
+changes); where `lawn` has no node (over a tall building) `lawn100` has none either and flies straight over it.
 """),
     ("code", r"""
 def background(ax, scene):
@@ -189,14 +189,14 @@ def background(ax, scene):
 def waypoints_of(scene, name):                        # (trajectory, waypoints in flight order), None if missing
     M, S, Ws, subs = DATA[scene]
     if name in Ws:
-        return name, closed(name, Ws[name])
+        return name, Ws[name]
     if name in subs:
         t, idx = subs[name]
         return t, Ws[t][idx]
     return None
 
 
-for name in ["lawn20x20", "circle"]:                  # the other subsets: section 5
+for name in ["lawn20x20", "lawn40x40", "lawn100"]:     # the other subsets: section 5
     scenes = [sc for sc in DATA if waypoints_of(sc, name) is not None]
     if not scenes:
         continue
@@ -212,7 +212,7 @@ for name in ["lawn20x20", "circle"]:                  # the other subsets: secti
         ax.plot(W[:, 0], W[:, 1], "-o", color=c, zorder=5, **dict(st, lw=max(st["lw"], 1.5), ms=max(st["ms"], 3)))
         ax.plot(*W[0, :2], "*", color=c, ms=16, zorder=6, markeredgecolor="k")
         n = len(np.unique(W[:, :2], axis=0))
-        what = f"subset of {t}" if t != name else ("also at 100 m" if name == "circle" else "20 m")
+        what = f"subset of {t} at 20 m" if t != name else "100 m"
         ax.set_title(f"{scene}: {name}, {n} waypoints ({what})", fontsize=10)
     fig.suptitle(name, x=0.01, ha="left")
     plt.tight_layout(); fig.savefig(OUT / f"top_{name}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
@@ -270,8 +270,6 @@ for scene, (M, S, Ws, subs) in DATA.items():
         sc = f"{scene}_{t}"
         LOS[sc] = L = los_of(sc)
         sets = {"all": np.arange(L.shape[1])}
-        if t.startswith("circle"):
-            sets["half_right"] = select(Ws[t], "half_right")
         sets.update({k: idx for k, (tt, idx) in subs.items() if tt == t})
         for k, idx in sets.items():
             l = L[:, idx]
@@ -291,7 +289,7 @@ waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks
 """),
     ("code", r"""
 MAP = [("plain", "lawn", "lawn20x20"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
-       ("urbandlr", "circle", "all"), ("urbandlr", "lawn", "street"), ("urbandlr", "lawn", "around6")]
+       ("urbandlr", "lawn100", "all"), ("urbandlr", "lawn", "street"), ("urbandlr", "lawn", "around6")]
 MAP = [m for m in MAP if m[0] in DATA]
 CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
 
@@ -326,15 +324,16 @@ plt.tight_layout(); fig.savefig(OUT / "los_maps.png", dpi=150, facecolor="white"
     ("md", r"""
 ## 5. Trajectories and subsets
 Every scene with its options: lawn20x20, the named subsets of its serpentine (`configs/scenarios.json`, the same name
-means the same idea in every scene) and the circle (also at 100 m). Every subset uses waypoints of the traced
-serpentine, so it needs no new ray tracing. Above every panel: number of waypoints, share of NLoS links, sources with
+means the same idea in every scene) and lawn40x40, drawn together with lawn100 (the same nodes at 100 m, dashed, its
+own ray tracing; in the title the numbers at 20 m / 100 m). Every subset uses waypoints of the traced serpentine, so
+it needs no new ray tracing. Above every panel: number of waypoints, share of NLoS links, sources with
 fewer than 4 LoS waypoints (where MUSIC4 lacks LoS angles) and sources with none. The star is the first waypoint.
 """),
     ("code", r"""
 SUBC = {"lawn20x20": "#1f77b4", "street": "#2ca02c", "cross": "#8c564b", "lshape": "#9467bd", "around6": "#bcbd22", "half": "#ff7f0e",
-        "perimeter": "#17becf", "corners": "#d62728", "square": "#e377c2", "circle": "#e8590c"}
+        "perimeter": "#17becf", "corners": "#d62728", "square": "#e377c2", "lawn40x40": "#e8590c", "lawn100": "#a63603"}
 RING = {"perimeter", "corners", "square", "around6"}           # closed flights
-OPTS = {sc: ["lawn20x20"] + [k for k in NAMED if k in DATA[sc][3]] + ["circle"] for sc in DATA}
+OPTS = {sc: ["lawn20x20"] + [k for k in NAMED if k in DATA[sc][3]] + ["lawn40x40"] for sc in DATA}       # lawn40x40 also at 100 m
 ncol = max(map(len, OPTS.values()))
 fig, axes = plt.subplots(len(OPTS), ncol, figsize=(4.6 * ncol, 4.6 * len(OPTS)), squeeze=False)
 rows = []
@@ -348,12 +347,9 @@ for r, (scene, opts) in enumerate(OPTS.items()):
         if c >= len(opts):
             continue
         k = opts[c]
-        if k == "circle":
-            W, L = Ws["circle"], LOS[f"{scene}_circle"]
-        else:
-            idx = select(Ws["lawn"], k, f"{scene}_lawn")
-            W, L = Ws["lawn"][idx], LOS[f"{scene}_lawn"][:, idx]
-        P = np.r_[W, W[:1]] if k == "circle" or k in RING or (k == "street" and scene == "rural") else W
+        idx = select(Ws["lawn"], k, f"{scene}_lawn")
+        W, L = Ws["lawn"][idx], LOS[f"{scene}_lawn"][:, idx]
+        P = np.r_[W, W[:1]] if k in RING or (k == "street" and scene == "rural") else W
         n = L.sum(1)
         s = subsample(S)
         a.scatter(s[:, 0], s[:, 1], s=0.2, c="0.82")
@@ -363,12 +359,21 @@ for r, (scene, opts) in enumerate(OPTS.items()):
         a.plot(grid[:, 0], grid[:, 1], "-", c="0.75", lw=0.5)
         a.plot(P[:, 0], P[:, 1], "-o", c=SUBC.get(k, "k"), ms=3.5, lw=2, zorder=5)
         a.plot(*W[0, :2], "*", c=SUBC.get(k, "k"), ms=15, mec="k", zorder=6)
+        if k == "lawn40x40":                                   # the same nodes at 100 m
+            H, L1 = Ws["lawn100"], LOS[f"{scene}_lawn100"]
+            a.plot(H[:, 0], H[:, 1], "--", c=SUBC["lawn100"], lw=1.5, zorder=6)
+            n1 = L1.sum(1)
         a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([]); a.axis("on")
-        a.set_title(f"{scene}: {k}{' (also 100 m)' if k == 'circle' else ''}, {L.shape[1]} wp\n"
-                    f"NLoS {100 * (1 - L.mean()):.0f}%, < 4 LoS {100 * (n < 4).mean():.1f}%, "
-                    f"no LoS {100 * (n == 0).mean():.1f}%", fontsize=10)
-        rows.append(dict(scene=scene, option=k, W=L.shape[1], **{"NLoS links %": 100 * (1 - L.mean()),
-                         "sources with < 4 LoS %": 100 * (n < 4).mean(), "sources without LoS %": 100 * (n == 0).mean()}))
+        title = (f"{scene}: {k}, {L.shape[1]} wp\nNLoS {100 * (1 - L.mean()):.0f}%, < 4 LoS {100 * (n < 4).mean():.1f}%, "
+                 f"no LoS {100 * (n == 0).mean():.1f}%")
+        if k == "lawn40x40":
+            title = (f"{scene}: lawn40x40 at 20 m ({L.shape[1]} wp) and 100 m (lawn100, {L1.shape[1]} wp, dashed)\n"
+                     f"NLoS {100 * (1 - L.mean()):.0f}% / {100 * (1 - L1.mean()):.0f}%, "
+                     f"< 4 LoS {100 * (n < 4).mean():.1f}% / {100 * (n1 < 4).mean():.1f}%")
+        a.set_title(title, fontsize=10)
+        for kk, LL, nn in [(k, L, n)] + ([("lawn100", L1, n1)] if k == "lawn40x40" else []):
+            rows.append(dict(scene=scene, option=kk, W=LL.shape[1], **{"NLoS links %": 100 * (1 - LL.mean()),
+                             "sources with < 4 LoS %": 100 * (nn < 4).mean(), "sources without LoS %": 100 * (nn == 0).mean()}))
 plt.tight_layout(); fig.savefig(OUT / "subsets.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 display(pd.DataFrame(rows).style.format(precision=1).hide(axis="index"))
 """),

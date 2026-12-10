@@ -83,23 +83,24 @@ def test_plan(tmp_path):
     everything(root)
     f.write_text(json.dumps(C.choose(root=root)))
     _, jobs = F.plan("rural", True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 7 + 2 and all(r.parent.name == "feat_gru" for r, _, _ in jobs[:7])
+    assert len(jobs) == 8 + 2 and all(r.parent.name == "feat_gru" for r, _, _ in jobs[:8])
     with pytest.raises(SystemExit):                                   # the supervised study is not there
         F.plan("rural", False, True, file=f, root=root, sup_root=sup)
     d = study(sup, "rural", "feat_gru", 0.5, 0.6)
     cfg = json.loads((d / "config.json").read_text())
     (d / "config.json").write_text(json.dumps(dict(cfg, method="supervised")))
     _, jobs = F.plan("rural", False, True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 14 and jobs[7] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:7]] == [j[1:] for j in jobs[7:]]
+    assert len(jobs) == 16 and jobs[8] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:8]] == [j[1:] for j in jobs[8:]]
     names = [F.folder(*j).name for j in jobs]
-    assert names == ["feat_gru"] * 7 + ["supervised_feat_gru"] * 7 and len({F.folder(*j) for j in jobs}) == 14
+    assert names == ["feat_gru"] * 8 + ["supervised_feat_gru"] * 8 and len({F.folder(*j) for j in jobs}) == 16
 
 
-@pytest.mark.parametrize("scene,main,n", [("plain", "lawn20x20", 6), ("rural", "lawn20x20", 7), ("urbandlr", "lawn20x20", 9), ("urbandlr", "lawn40x40", 10)])
+@pytest.mark.parametrize("scene,main,n", [("plain", "lawn20x20", 6), ("rural", "lawn20x20", 8), ("urbandlr", "lawn20x20", 10), ("urbandlr", "lawn40x40", 10)])
 def test_trajectories(scene, main, n):
     pytest.importorskip("shapely")
     t = F.trajectories(scene, main)
-    assert len(t) == len(set(t)) == n and t[0] == (f"{scene}_lawn", main)
+    assert len(t) == len(set(t)) == n and t[0] == (f"{scene}_lawn", main) and t[-1] == (f"{scene}_lawn100", "all")
+    assert (f"{scene}_lawn", "lawn40x40") in t
 
 
 def test_config(tmp_path):
