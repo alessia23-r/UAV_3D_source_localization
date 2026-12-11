@@ -207,6 +207,15 @@ def next_trial(study, tun, sp, lock):
         return trial
 
 
+def memory():
+    """RAM of this process and GPU memory held by torch, now (GB)."""
+    ram = next((int(l.split()[1]) / 2 ** 20 for l in open("/proc/self/status") if l.startswith("VmRSS")), float("nan"))
+    if not torch.cuda.is_available():
+        return f"RAM {ram:.1f} GB"
+    return (f"RAM {ram:.1f} GB, GPU allocated {torch.cuda.memory_allocated() / 2 ** 30:.1f} GB, "
+            f"reserved {torch.cuda.memory_reserved() / 2 ** 30:.1f} GB")
+
+
 def work(out, tun, data, scenario, pipeline, head, worker=0, workers=1, device=None):
     """Trials one after the other until the study is complete. An error stops the worker and leaves its trial open:
     the next launch starts it again."""
@@ -221,6 +230,7 @@ def work(out, tun, data, scenario, pipeline, head, worker=0, workers=1, device=N
         else:
             study.tell(trial, value)
         gc.collect()
+        print(f"trial {trial.number}: {memory()}", flush=True)       # to see if the memory grows from trial to trial
 
 
 def report(study, out):
