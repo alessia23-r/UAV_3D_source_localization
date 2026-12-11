@@ -121,7 +121,7 @@ def collect(name, n_sources=None, out_name=None):
     print(f"{out_name}: {len(link)} links from {len(files)} shards, IQ left in the shards")
 
 
-def main(name, n_sources=None, out_name=None, part=None, parts=None):
+def main(name, n_sources=None, out_name=None, part=None, parts=None, max_new=None):
     cfg = SCENARIOS[name]
     out_name = out_name or name
     root = OUT_DIR / f"{out_name}_shards"
@@ -165,6 +165,9 @@ def main(name, n_sources=None, out_name=None, part=None, parts=None):
             rate = n_new / (time.time() - t0)
             left = len(todo) - len(done) - n_new
             print(f"  {n_new} pairs, {rate:.1f} pairs/s, about {left / rate / 60:.0f} min left", flush=True)
+            if max_new and n_new >= max_new:
+                print(f"  stop after {n_new} new pairs: the memory of Sionna grows, a new process starts from zero", flush=True)
+                raise SystemExit(3)
     if buf["iq"]:
         save_shard(shard_dir, n_shard, buf)
     if part is None:
@@ -182,6 +185,7 @@ if __name__ == "__main__":
     ap.add_argument("--name", default=None, help="output name, default the scenario name")
     ap.add_argument("--part", type=int, default=None, help="block of sources of this process, from 0")
     ap.add_argument("--parts", type=int, default=None, help="number of blocks, one per GPU")
+    ap.add_argument("--max-new", type=int, default=None, help="exit with code 3 after this many new pairs (memory), then run again")
     ap.add_argument("--collect", action="store_true", help="after the parts: one file with everything but the IQ")
     a = ap.parse_args()
     if (a.part is None) != (a.parts is None):
@@ -189,4 +193,4 @@ if __name__ == "__main__":
     if a.collect:
         collect(a.scenario, a.n_sources, a.name)
     else:
-        main(a.scenario, a.n_sources, a.name, a.part, a.parts)
+        main(a.scenario, a.n_sources, a.name, a.part, a.parts, a.max_new)
