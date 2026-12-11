@@ -33,12 +33,13 @@ OUT = ROOT / "results" / "final"
 
 
 def trajectories(scene, main):
-    """(scenario, waypoints) of every flight of the scene, the one of the tuning first."""
+    """(scenario, waypoints) of every flight of the scene, the one of the tuning first: every flight at 20 m, then the same
+    at 100 m (lawn100 has the nodes and the named subsets of lawn)."""
     from src.scene.layout import make
     z = np.load(make(f"{scene}_lawn"))
     named = [k for k in z.files if k not in ("sources", "heights", "waypoints")]
     lawn = [main] + [w for w in ["lawn20x20", "lawn40x40"] if w != main] + named
-    return [(f"{scene}_lawn", w) for w in lawn] + [(f"{scene}_lawn100", "all")]          # lawn40x40 and lawn100: same nodes, 20 and 100 m
+    return [(f"{scene}_lawn", w) for w in lawn] + [(f"{scene}_lawn100", w) for w in lawn]
 
 
 def final_config(run, scenario, waypoints, test=False):

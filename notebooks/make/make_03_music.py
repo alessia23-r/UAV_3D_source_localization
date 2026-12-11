@@ -19,9 +19,14 @@ The model based reference on its own, in every scene and on every flight (`src/m
 direction of arrival from MUSIC, then the point closest to the lines of the 4 strongest waypoints. A source with fewer
 than 4 usable waypoints (estimated SNR above eta) is not localized.
 
-1. **Table** per scene and flight: share of localized sources and the errors of the localized ones (median with its 95%
-   bootstrap interval, p90, p95, RMSE, MAE), on the val and on the test sources. Every flight against the whole
-   serpentine (`lawn20x20`): paired bootstrap of the median on the sources that both localize.
+Every flight is flown at two heights, with the same nodes: `lawn` at 20 m and `lawn100` at 100 m (the nodes of `lawn20x20`
+and the same named subsets). The figures show the two heights apart, one figure per height; the tables have a column
+`height`; only section 7 puts the two heights side by side, because that is what it compares.
+
+1. **Table** per scene, height and flight: share of localized sources and the errors of the localized ones (median with
+   its 95% bootstrap interval, p90, p95, RMSE, MAE), on the val and on the test sources. Every flight against the whole
+   serpentine at the same height (`lawn20x20`), and at 100 m against the same flight at 20 m: paired bootstrap of the
+   median on the sources that both localize.
 2. **CDF** of the 3D error per scene, one curve per flight; a curve stops below 1 by the share of sources not localized.
 3. **Why a source is not localized**: number of usable waypoints per source on each flight (4 or more: MUSIC4 can try).
 4. **Maps**: the error on the ground in three views: every source, cells of 5 m (discrete, empty cells filled) and a
@@ -29,8 +34,8 @@ than 4 usable waypoints (estimated SNR above eta) is not localized.
 5. **Plan and height**: horizontal and vertical error against the distance in plan from the nearest waypoint. The
    flight is planar, so near a waypoint the 4 strongest waypoints see the source from above with nearly parallel
    lines, which cross well in plan and badly in height.
-6. **Every flight** on the cells map, one figure per scene.
-7. **Direction error against the angle from the vertical**, `lawn40x40` against `lawn100` (same nodes, 20 and 100 m).
+6. **Every flight** on the cells map, one figure per scene and height.
+7. **Direction error against the angle from the vertical**: the same flight at 20 and at 100 m.
 
 It reads only `results/music/` (written by `slurm/receiver.sh`) and the received files; what is not there yet is
 skipped. The medians of two flights are comparable only together with the share of localized sources: a flight that
@@ -56,8 +61,10 @@ from src.metrics.metrics import STATS, loc_stats, bootstrap_median_ci, paired_bo
 
 SCENES = ["plain", "rural", "urbandlr"]
 TRAJ = ["lawn", "lawn100"]                                   # the circle of the screening is in notebooks/preliminary
+HEIGHT = {"lawn": "20 m", "lawn100": "100 m"}                 # the same nodes and subsets at two heights
+SUFFIX = {"lawn": "", "lawn100": "_100m"}                     # of the figure files
 SETS = ["val", "test"]
-MAP_FLIGHTS = ["lawn20x20", "lawn40x40", "lawn100"]          # section 4
+MAP_FLIGHTS = ["lawn20x20", "lawn40x40"]                      # section 4, at each height
 OUT = ROOT / "results" / "report" / "music"
 OUT.mkdir(parents=True, exist_ok=True)
 MDIR = ROOT / "results" / "music"
@@ -65,7 +72,7 @@ pd.set_option("display.width", 250, "display.max_columns", 50)
 
 
 def flight_name(traj, wp):
-    return "lawn100" if traj == "lawn100" else wp
+    return wp                                                 # the height is in HEIGHT[traj]
 
 
 def load():
@@ -77,7 +84,7 @@ def load():
         if m is None or (m.group(4) or "").endswith("elup"):
             continue
         scene, traj, s, wp = m.group(1), m.group(2), m.group(3), m.group(4) or "all"
-        if traj == "lawn" and wp == "all":                   # the same waypoints as lawn20x20
+        if wp == "all":                                      # lawn and lawn100: the same waypoints as lawn20x20
             wp = "lawn20x20"
         z = np.load(f)
         d = z["est"] - z["true"]
@@ -112,31 +119,35 @@ for scene in SCENES:
     ("md", r"""
 ## 1. Table
 `localized`: share of the sources of the set. Errors on the localized sources only; `median_2d` and `median_vert`: median
-of the horizontal and of the vertical error. `vs lawn20x20`: median of the flight
-minus median of the whole serpentine on the sources that both localize, with its 95% interval; **yes** where the interval
-does not contain 0.
+of the horizontal and of the vertical error. `vs lawn20x20`: median of the flight minus median of the whole serpentine
+at the same height, on the sources that both localize, with its 95% interval; **yes** where the interval does not
+contain 0. `vs 20 m` (rows at 100 m): median of the flight at 100 m minus that of the same flight at 20 m, the same way.
 """),
     ("code", when("len(M)", "no MUSIC4 file yet", r"""
-ORDER = ["lawn20x20", "lawn40x40", "lawn100", "half", "street", "lshape", "cross", "around6", "perimeter", "square", "corners"]
+ORDER = ["lawn20x20", "lawn40x40", "half", "street", "lshape", "cross", "around6", "perimeter", "square", "corners"]
 rows = []
 for (scene, traj, s, wp), d in M.items():
     e = d["e"]
     loc = e.dropna()
     st = loc_stats(loc.values)
     lo, hi = bootstrap_median_ci(loc.values) if len(loc) > 1 else (np.nan, np.nan)
-    r = dict(scene=scene, flight=flight_name(traj, wp), set=s, W=len(keep(scene, traj, wp)) if (scene, traj) in LAY else np.nan,
+    r = dict(scene=scene, height=HEIGHT[traj], flight=flight_name(traj, wp), set=s, W=len(keep(scene, traj, wp)) if (scene, traj) in LAY else np.nan,
              sources=len(e), localized=len(loc) / len(e), **st, ci=f"[{lo:.2f}, {hi:.2f}]",
              median_2d=np.nanmedian(d["e2d"]) if len(loc) else np.nan, median_vert=np.nanmedian(d["ez"]) if len(loc) else np.nan)
-    ref = M.get((scene, "lawn", s, "lawn20x20"))
-    if ref is not None and not (traj == "lawn" and wp == "lawn20x20"):
+    refs = [("vs lawn20x20", M.get((scene, traj, s, "lawn20x20")) if wp != "lawn20x20" else None),
+            ("vs 20 m", M.get((scene, "lawn", s, wp)) if traj == "lawn100" else None)]
+    for name, ref in refs:
+        if ref is None:
+            continue
         both = loc.index.intersection(ref["e"].dropna().index)
         if len(both) > 1:
             dm, (a, b) = paired_bootstrap(e[both].values, ref["e"][both].values)
-            r.update({"vs lawn20x20 [m]": f"{dm:+.2f} [{a:+.2f}, {b:+.2f}]", "significant": "yes" if a > 0 or b < 0 else "no"})
+            r.update({f"{name} [m]": f"{dm:+.2f} [{a:+.2f}, {b:+.2f}]", f"{name} significant": "yes" if a > 0 or b < 0 else "no"})
     rows.append(r)
 T = pd.DataFrame(rows)
 T["o"] = [ORDER.index(f) if f in ORDER else len(ORDER) for f in T["flight"]]
-T = T.sort_values(["set", "scene", "o"]).drop(columns="o")
+T["h"] = [list(HEIGHT.values()).index(h) for h in T["height"]]
+T = T.sort_values(["set", "scene", "h", "o"]).drop(columns=["o", "h"])
 T.to_csv(OUT / "music.csv", index=False)
 for s in SETS:
     t = T[T["set"] == s].drop(columns="set")
@@ -146,8 +157,8 @@ for s in SETS:
 """)),
     ("md", r"""
 ## 2. CDF of the 3D error
-Test sources. One panel per scene, one curve per flight. Not localized sources count as an infinite error, so a curve
-stops at the share of localized sources.
+Test sources. One figure per height, one panel per scene, one curve per flight. Not localized sources count as an
+infinite error, so a curve stops at the share of localized sources.
 """),
     ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
 def plain_log(a):
@@ -156,24 +167,30 @@ def plain_log(a):
     a.set_minor_formatter(NullFormatter())
 
 
-scenes = [sc for sc in SCENES if any(k[0] == sc and k[2] == "test" for k in M)]
 cmap = plt.get_cmap("tab10")
-fig, axes = plt.subplots(1, len(scenes), figsize=(5.6 * len(scenes), 4.4), squeeze=False)
-for ax, scene in zip(axes[0], scenes):
-    keys = sorted([k for k in M if k[0] == scene and k[2] == "test"], key=lambda k: ORDER.index(flight_name(k[1], k[3])) if flight_name(k[1], k[3]) in ORDER else 99)
-    for i, k in enumerate(keys):
-        e = M[k]["e"].values
-        v = np.sort(e[np.isfinite(e)])
-        if len(v) == 0:
-            continue
-        name = flight_name(k[1], k[3])
-        ax.plot(v, np.arange(1, len(v) + 1) / len(e), color=cmap(i % 10), lw=2.2 if name == "lawn20x20" else 1.4,
-                ls="--" if name == "lawn100" else "-", label=f"{name} ({np.isfinite(e).mean():.0%})")
-    ax.set(xscale="log", ylim=(0, 1), xlabel="3D error [m]", title=scene)
-    plain_log(ax.xaxis); ax.grid(True, which="both", alpha=0.3)
-    ax.legend(loc="upper left", fontsize=7, title="flight (localized)", title_fontsize=7)
-axes[0, 0].set_ylabel("share of the sources")
-plt.tight_layout(); fig.savefig(OUT / "cdf_test.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+for traj in TRAJ:
+    scenes = [sc for sc in SCENES if any(k[0] == sc and k[1] == traj and k[2] == "test" for k in M)]
+    if not scenes:
+        print(f"{HEIGHT[traj]}: no MUSIC4 on the test sources yet")
+        continue
+    fig, axes = plt.subplots(1, len(scenes), figsize=(5.6 * len(scenes), 4.4), squeeze=False)
+    for ax, scene in zip(axes[0], scenes):
+        keys = sorted([k for k in M if k[0] == scene and k[1] == traj and k[2] == "test"],
+                      key=lambda k: ORDER.index(k[3]) if k[3] in ORDER else 99)
+        for k in keys:
+            e = M[k]["e"].values
+            v = np.sort(e[np.isfinite(e)])
+            if len(v) == 0:
+                continue
+            i = ORDER.index(k[3]) if k[3] in ORDER else 9                 # the same colour for a flight at both heights
+            ax.plot(v, np.arange(1, len(v) + 1) / len(e), color=cmap(i % 10), lw=2.2 if k[3] == "lawn20x20" else 1.4,
+                    label=f"{k[3]} ({np.isfinite(e).mean():.0%})")
+        ax.set(xscale="log", ylim=(0, 1), xlabel="3D error [m]", title=f"{scene}, {HEIGHT[traj]}")
+        plain_log(ax.xaxis); ax.grid(True, which="both", alpha=0.3)
+        ax.legend(loc="upper left", fontsize=7, title="flight (localized)", title_fontsize=7)
+    axes[0, 0].set_ylabel("share of the sources")
+    fig.suptitle(f"MUSIC4, flights at {HEIGHT[traj]}", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"cdf_test{SUFFIX[traj]}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
     ("md", r"""
 ## 3. Why a source is not localized
@@ -200,19 +217,20 @@ for scene in SCENES:
             ids, kk = M[k]["ids"], keep(scene, traj, k[3])
             n = np.minimum(mask[ids][:, kk].sum(1), 4)
             h = np.bincount(n, minlength=5) / len(n)
-            rows.append(dict(scene=scene, flight=flight_name(traj, k[3]), W=len(kk), **{f"{i} usable": h[i] for i in range(4)},
+            rows.append(dict(scene=scene, height=HEIGHT[traj], flight=flight_name(traj, k[3]), W=len(kk), **{f"{i} usable": h[i] for i in range(4)},
                              **{"4+ usable": h[4], "localized": np.isfinite(M[k]["e"].values).mean()}))
 if rows:
     U = pd.DataFrame(rows)
     U["o"] = [ORDER.index(f) if f in ORDER else len(ORDER) for f in U["flight"]]
-    U = U.sort_values(["scene", "o"]).drop(columns="o")
+    U["h"] = [list(HEIGHT.values()).index(h) for h in U["height"]]
+    U = U.sort_values(["scene", "h", "o"]).drop(columns=["o", "h"])
     U.to_csv(OUT / "usable.csv", index=False)
     display(U.style.format({c: "{:.1%}" for c in U.columns if "usable" in c or c == "localized"}).hide(axis="index"))
 """)),
     ("md", r"""
 ## 4. Maps of the error
-Test sources, one row per scene, one column per flight in `MAP_FLIGHTS`, the same colour scale everywhere (log, 0.2 to
-20 m), as in `preliminary/preliminary_results`. Three views:
+Test sources, one figure per view and height, one row per scene, one column per flight in `MAP_FLIGHTS`, the same
+colour scale everywhere (log, 0.2 to 20 m), as in `preliminary/preliminary_results`. Three views:
 - **sources**: every source coloured by its 3D error, grey crosses where MUSIC4 does not localize it;
 - **cells (discrete)**: mean 3D error of the localized sources in cells of `CELL` m; light blue: cells whose sources are
   all not localized; empty cells filled from the 8 cells around them (more not localized neighbours than measured ones:
@@ -335,19 +353,24 @@ def smoothed(ax, scene, P, e, sigma=SIGMA, step=1.0):
     return ax.pcolormesh(gx, gy, np.log10(F.reshape(GX.shape)), shading="nearest", zorder=2, **LOG_ERR)
 
 
-panels = [(scene, f) for scene in SCENES for f in MAP_FLIGHTS
-          if (scene, "lawn100" if f == "lawn100" else "lawn", "test", "all" if f == "lawn100" else f) in M]
-scenes = list(dict.fromkeys(p[0] for p in panels))
-cols = [f for f in MAP_FLIGHTS if any(p[1] == f for p in panels)]
+def panels_of(traj):
+    # (scene, flight) of MAP_FLIGHTS with MUSIC4 on the test sources at this height
+    return [(scene, f) for scene in SCENES for f in MAP_FLIGHTS if (scene, traj, "test", f) in M]
 
 
-def figure(kind):
-    # one figure: kind "sources", "cells" or "smoothed"
+def figure(kind, traj):
+    # one figure: kind "sources", "cells" or "smoothed", flights at one height
+    panels = panels_of(traj)
+    if not panels:
+        print(f"{HEIGHT[traj]}: no MUSIC4 on the test sources of MAP_FLIGHTS yet")
+        return
+    scenes = list(dict.fromkeys(p[0] for p in panels))
+    cols = [f for f in MAP_FLIGHTS if any(p[1] == f for p in panels)]
     fig, axes = plt.subplots(len(scenes), len(cols), figsize=(5.4 * len(cols), 4.9 * len(scenes)), squeeze=False)
     for a in axes.flat:
         a.set_axis_off()
     for scene, f in panels:
-        traj, wp = ("lawn100", "all") if f == "lawn100" else ("lawn", f)
+        wp = f
         a = axes[scenes.index(scene), cols.index(f)]; a.set_axis_on()
         d = M[(scene, traj, "test", wp)]
         e, P = d["e"].values, d["true"]
@@ -360,54 +383,57 @@ def figure(kind):
             pc = cells(a, scene, P, e) if kind == "cells" else smoothed(a, scene, P, e)
         frame(a, scene, P, W)
         err_colorbar(fig, a, pc, "3D error [m]" if kind == "sources" else "mean 3D error [m]")
-        a.set_title(f"{scene}: {f}, {len(W)} wp, localized {ok.mean():.0%}, median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
+        a.set_title(f"{scene}: {f} at {HEIGHT[traj]}, {len(W)} wp, localized {ok.mean():.0%}, median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
     what = {"sources": "every test source (grey crosses: not localized)",
             "cells": f"mean 3D error in cells of {CELL:g} x {CELL:g} m, empty cells filled from the neighbours (light blue: not localized)",
             "smoothed": f"Gaussian smoothing of the 3D error of the localized sources, width {SIGMA:g} m"}[kind]
-    fig.suptitle(f"MUSIC4, {what}; grey: buildings", x=0.01, ha="left")
-    plt.tight_layout(); fig.savefig(OUT / f"map_{kind}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
-
-
-if not panels:
-    print("no MUSIC4 on the test sources of MAP_FLIGHTS yet")
+    fig.suptitle(f"MUSIC4, flights at {HEIGHT[traj]}, {what}; grey: buildings", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"map_{kind}{SUFFIX[traj]}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """),
-    ("code", "if panels:\n    figure(\"sources\")"),
-    ("code", "if panels:\n    figure(\"cells\")"),
-    ("code", "if panels:\n    figure(\"smoothed\")"),
+    ("code", "figure(\"sources\", \"lawn\")"),
+    ("code", "figure(\"sources\", \"lawn100\")"),
+    ("code", "figure(\"cells\", \"lawn\")"),
+    ("code", "figure(\"cells\", \"lawn100\")"),
+    ("code", "figure(\"smoothed\", \"lawn\")"),
+    ("code", "figure(\"smoothed\", \"lawn100\")"),
     ("md", r"""
 ## 5. Plan and height
-Test sources, `lawn20x20`, `lawn40x40` and `lawn100`. Median horizontal (solid) and vertical (dashed) error of the
-localized sources against the distance in plan from the nearest waypoint of the flight, in bins of `BIN` m (bins with
-fewer than 20 sources are left out).
+Test sources, `lawn20x20` and `lawn40x40`, one figure per height. Median horizontal (solid) and vertical (dashed) error
+of the localized sources against the distance in plan from the nearest waypoint of the flight, in bins of `BIN` m (bins
+with fewer than 20 sources are left out).
 """),
     ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
 BIN = 3.0
-panels = [(scene, f) for scene in SCENES for f in MAP_FLIGHTS
-          if (scene, "lawn100" if f == "lawn100" else "lawn", "test", "all" if f == "lawn100" else f) in M]
-scenes = list(dict.fromkeys(p[0] for p in panels))
-fig, axes = plt.subplots(1, len(scenes), figsize=(5.4 * len(scenes), 4.2), squeeze=False, sharey=True)
 rows = []
-for ax, scene in zip(axes[0], scenes):
-    for i, f in enumerate([p[1] for p in panels if p[0] == scene]):
-        traj, wp = ("lawn100", "all") if f == "lawn100" else ("lawn", f)
-        d = M[(scene, traj, "test", wp)]
-        W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, wp)]
-        dist = np.linalg.norm(d["true"][:, None, :2] - W[None, :, :2], axis=2).min(1)
-        ok = np.isfinite(d["e2d"])
-        edges = np.arange(0, dist[ok].max() + BIN, BIN)
-        mid, h, v = [], [], []
-        for a, b in zip(edges[:-1], edges[1:]):
-            m = ok & (dist >= a) & (dist < b)
-            if m.sum() >= 20:
-                mid.append((a + b) / 2); h.append(np.median(d["e2d"][m])); v.append(np.median(d["ez"][m]))
-                rows.append(dict(scene=scene, flight=f, distance=f"{a:.0f}-{b:.0f} m", sources=int(m.sum()), median_2d=h[-1], median_vert=v[-1]))
-        c = plt.get_cmap("tab10")(i)
-        ax.plot(mid, h, "-o", c=c, ms=3, label=f"{f} plan")
-        ax.plot(mid, v, "--s", c=c, ms=3, label=f"{f} height")
-    ax.set(title=scene, xlabel="distance in plan from the nearest waypoint [m]")
-    ax.grid(True, alpha=0.3); ax.legend(loc="upper right", fontsize=7)
-axes[0, 0].set_ylabel("median error [m]")
-plt.tight_layout(); fig.savefig(OUT / "plan_height.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+for traj in TRAJ:
+    panels = panels_of(traj)
+    if not panels:
+        print(f"{HEIGHT[traj]}: no MUSIC4 on the test sources of MAP_FLIGHTS yet")
+        continue
+    scenes = list(dict.fromkeys(p[0] for p in panels))
+    fig, axes = plt.subplots(1, len(scenes), figsize=(5.4 * len(scenes), 4.2), squeeze=False, sharey=True)
+    for ax, scene in zip(axes[0], scenes):
+        for i, f in enumerate([p[1] for p in panels if p[0] == scene]):
+            d = M[(scene, traj, "test", f)]
+            W = LAY[(scene, traj)]["waypoints"][keep(scene, traj, f)]
+            dist = np.linalg.norm(d["true"][:, None, :2] - W[None, :, :2], axis=2).min(1)
+            ok = np.isfinite(d["e2d"])
+            edges = np.arange(0, dist[ok].max() + BIN, BIN)
+            mid, h, v = [], [], []
+            for a, b in zip(edges[:-1], edges[1:]):
+                m = ok & (dist >= a) & (dist < b)
+                if m.sum() >= 20:
+                    mid.append((a + b) / 2); h.append(np.median(d["e2d"][m])); v.append(np.median(d["ez"][m]))
+                    rows.append(dict(scene=scene, height=HEIGHT[traj], flight=f, distance=f"{a:.0f}-{b:.0f} m", sources=int(m.sum()),
+                                     median_2d=h[-1], median_vert=v[-1]))
+            c = plt.get_cmap("tab10")(i)
+            ax.plot(mid, h, "-o", c=c, ms=3, label=f"{f} plan")
+            ax.plot(mid, v, "--s", c=c, ms=3, label=f"{f} height")
+        ax.set(title=f"{scene}, {HEIGHT[traj]}", xlabel="distance in plan from the nearest waypoint [m]")
+        ax.grid(True, alpha=0.3); ax.legend(loc="upper right", fontsize=7)
+    axes[0, 0].set_ylabel("median error [m]")
+    fig.suptitle(f"MUSIC4, flights at {HEIGHT[traj]}", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"plan_height{SUFFIX[traj]}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 H = pd.DataFrame(rows)
 H.to_csv(OUT / "plan_height.csv", index=False)
 display(H.style.format({"median_2d": "{:.2f}", "median_vert": "{:.2f}"}).hide(axis="index"))
@@ -415,11 +441,11 @@ display(H.style.format({"median_2d": "{:.2f}", "median_vert": "{:.2f}"}).hide(ax
     ("md", r"""
 ## 6. Every flight on the cells map
 The discrete map of section 4 (mean 3D error in cells of `CELL` m, empty cells filled, light blue: not localized) for
-every flight that has MUSIC4 on the test sources: one figure per scene, the flights in the order of the table.
+every flight that has MUSIC4 on the test sources: one figure per scene and height, the flights in the order of the table.
 """),
     ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
-for scene in SCENES:
-    keys = sorted([k for k in M if k[0] == scene and k[2] == "test"],
+for scene, traj_ in [(s, t) for s in SCENES for t in TRAJ]:
+    keys = sorted([k for k in M if k[0] == scene and k[1] == traj_ and k[2] == "test"],
                   key=lambda k: ORDER.index(flight_name(k[1], k[3])) if flight_name(k[1], k[3]) in ORDER else 99)
     if not keys:
         continue
@@ -438,35 +464,37 @@ for scene in SCENES:
         err_colorbar(fig, a, pc, "mean 3D error [m]")
         a.set_title(f"{flight_name(traj, wp)}, {len(W)} wp, localized {ok.mean():.0%}, "
                     f"median {np.median(e[ok]) if ok.any() else np.nan:.2f} m", fontsize=10)
-    fig.suptitle(f"MUSIC4, {scene}: mean 3D error in cells of {CELL:g} x {CELL:g} m on every flight "
+    fig.suptitle(f"MUSIC4, {scene}, flights at {HEIGHT[traj_]}: mean 3D error in cells of {CELL:g} x {CELL:g} m "
                  "(light blue: not localized; grey: buildings)", x=0.01, ha="left")
-    plt.tight_layout(); fig.savefig(OUT / f"cells_{scene}_flights.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+    plt.tight_layout(); fig.savefig(OUT / f"cells_{scene}_flights{SUFFIX[traj_]}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
     ("md", r"""
 ## 7. Direction error against the angle from the vertical
-Why `lawn100` localizes better than `lawn40x40` with the same nodes. Test sources, the same nodes at 20 m (`lawn40x40`)
-and at 100 m (`lawn100`). For every usable link (estimated SNR above eta) the angle between the direction from MUSIC
-and the true direction from the drone to the source, against the angle of the true direction from the vertical below
-the drone (0: the source right under the drone; the array is horizontal, so 90 is along its plane).
+Why a flight localizes differently at 100 m than at 20 m with the same nodes. Test sources, one figure per flight in
+`FLIGHTS7`, the two heights side by side (the only place where they are drawn together, because it compares them). For
+every usable link (estimated SNR above eta) the angle between the direction from MUSIC and the true direction from the
+drone to the source, against the angle of the true direction from the vertical below the drone (0: the source right
+under the drone; the array is horizontal, so 90 is along its plane).
 - top: median direction error per bin of `ABIN` degrees (bins with fewer than 50 links left out), every usable link;
 - bottom: where the 4 links used by MUSIC4 for each source (the strongest usable ones) fall, share per bin.
 
 The table gives, for the links used by MUSIC4, the median angle from the vertical and the median direction error with
 its 95% bootstrap interval (links of the same source are not independent, so the interval is optimistic).
 """),
-    ("code", when("any(k[2] == 'test' and k[3] in ('lawn40x40', 'all') for k in M)", "no MUSIC4 on the test sources yet", r"""
+    ("code", when("any(k[2] == 'test' for k in M)", "no MUSIC4 on the test sources yet", r"""
 from src.music.steering import direction
 from src.music.triangulate import MAX_WP
 from src.charting.common.data import load_received
+from src.receiver.make_received import out_path
 
 ABIN = 5.0
-PAIR = [("lawn40x40", "lawn", "lawn40x40", "20 m"), ("lawn100", "lawn100", "all", "100 m")]
+FLIGHTS7 = ["lawn20x20", "lawn40x40"]
 
 
 def link_angles(scene, traj, wp):
     # per usable link of the test sources: angle from the vertical, direction error, used by MUSIC4 or not
-    f = MDIR / f"{scene}_{traj}_test{'' if wp == 'all' else '_' + wp}.npz"
-    if not f.exists():
+    f = MDIR / f"{scene}_{traj}_test{'' if wp == 'lawn20x20' else '_' + wp}.npz"
+    if not f.exists() or not out_path(f"{scene}_{traj}", 1).exists():
         return None
     z, rec = np.load(f), load_received(f"{scene}_{traj}")
     ids, phi, th = z["ids"], z["phi"], z["theta"]
@@ -483,19 +511,20 @@ def link_angles(scene, traj, wp):
     return dict(err=err, nadir=nadir, used=used[s, w])
 
 
-A = {(scene, name): r for scene in SCENES for name, traj, wp, _ in PAIR
-     if (scene, traj, "test", wp) in M and (r := link_angles(scene, traj, wp)) is not None}
-scenes = [sc for sc in SCENES if all((sc, p[0]) in A for p in PAIR)]
-if not scenes:
-    print("no scene with both lawn40x40 and lawn100 on the test sources yet")
-else:
-    edges = np.arange(0, 90 + ABIN, ABIN)
-    mid = (edges[:-1] + edges[1:]) / 2
+A = {(scene, traj, f): r for scene in SCENES for traj in TRAJ for f in FLIGHTS7
+     if (scene, traj, "test", f) in M and (r := link_angles(scene, traj, f)) is not None}
+edges = np.arange(0, 90 + ABIN, ABIN)
+mid = (edges[:-1] + edges[1:]) / 2
+rows = []
+for f in FLIGHTS7:
+    scenes = [sc for sc in SCENES if all((sc, t, f) in A for t in TRAJ)]
+    if not scenes:
+        print(f"{f}: no scene with MUSIC4 at both heights on the test sources yet")
+        continue
     fig, axes = plt.subplots(2, len(scenes), figsize=(5.4 * len(scenes), 7.2), squeeze=False, sharex=True)
-    rows = []
     for j, scene in enumerate(scenes):
-        for i, (name, _, _, h) in enumerate(PAIR):
-            r = A[(scene, name)]
+        for i, traj in enumerate(TRAJ):
+            r, name, h = A[(scene, traj, f)], f, HEIGHT[traj]
             b = np.digitize(r["nadir"], edges) - 1
             med = [np.median(r["err"][b == k]) if (b == k).sum() >= 50 else np.nan for k in range(len(mid))]
             c = plt.get_cmap("tab10")(i)
@@ -506,11 +535,13 @@ else:
             rows.append(dict(scene=scene, flight=name, height=h, links_used=int(u.sum()),
                              angle_from_vertical=np.median(r["nadir"][u]), direction_error=np.median(r["err"][u]),
                              ci=f"[{lo:.2f}, {hi:.2f}]", direction_error_all=np.median(r["err"])))
-        axes[0, j].set(title=scene, ylabel="median direction error [deg]")
+        axes[0, j].set(title=f"{scene}, {f}", ylabel="median direction error [deg]")
         axes[1, j].set(xlabel="true direction, angle from the vertical [deg]", ylabel="share of the links used by MUSIC4")
         for a in axes[:, j]:
             a.grid(True, alpha=0.3); a.legend(fontsize=7)
-    plt.tight_layout(); fig.savefig(OUT / "angle_vertical.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+    fig.suptitle(f"MUSIC4, {f} at 20 and at 100 m", x=0.01, ha="left")
+    plt.tight_layout(); fig.savefig(OUT / f"angle_vertical_{f}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+if rows:
     D = pd.DataFrame(rows)
     D.to_csv(OUT / "angle_vertical.csv", index=False)
     display(D.style.format({"angle_from_vertical": "{:.1f}", "direction_error": "{:.2f}", "direction_error_all": "{:.2f}"}).hide(axis="index"))

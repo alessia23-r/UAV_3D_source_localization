@@ -83,24 +83,25 @@ def test_plan(tmp_path):
     everything(root)
     f.write_text(json.dumps(C.choose(root=root)))
     _, jobs = F.plan("rural", True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 8 + 2 and all(r.parent.name == "feat_gru" for r, _, _ in jobs[:8])
+    assert len(jobs) == 14 + 2 and all(r.parent.name == "feat_gru" for r, _, _ in jobs[:14])    # 7 flights at 20 m and at 100 m
     with pytest.raises(SystemExit):                                   # the supervised study is not there
         F.plan("rural", False, True, file=f, root=root, sup_root=sup)
     d = study(sup, "rural", "feat_gru", 0.5, 0.6)
     cfg = json.loads((d / "config.json").read_text())
     (d / "config.json").write_text(json.dumps(dict(cfg, method="supervised")))
     _, jobs = F.plan("rural", False, True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 16 and jobs[8] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:8]] == [j[1:] for j in jobs[8:]]
+    assert len(jobs) == 28 and jobs[14] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:14]] == [j[1:] for j in jobs[14:]]
     names = [F.folder(*j).name for j in jobs]
-    assert names == ["feat_gru"] * 8 + ["supervised_feat_gru"] * 8 and len({F.folder(*j) for j in jobs}) == 16
+    assert names == ["feat_gru"] * 14 + ["supervised_feat_gru"] * 14 and len({F.folder(*j) for j in jobs}) == 28
 
 
-@pytest.mark.parametrize("scene,main,n", [("plain", "lawn20x20", 6), ("rural", "lawn20x20", 8), ("urbandlr", "lawn20x20", 10), ("urbandlr", "lawn40x40", 10)])
+@pytest.mark.parametrize("scene,main,n", [("plain", "lawn20x20", 10), ("rural", "lawn20x20", 14), ("urbandlr", "lawn20x20", 18), ("urbandlr", "lawn40x40", 18)])
 def test_trajectories(scene, main, n):
+    """Every flight at 20 m, then the same flights at 100 m."""
     pytest.importorskip("shapely")
     t = F.trajectories(scene, main)
-    assert len(t) == len(set(t)) == n and t[0] == (f"{scene}_lawn", main) and t[-1] == (f"{scene}_lawn100", "all")
-    assert (f"{scene}_lawn", "lawn40x40") in t
+    assert len(t) == len(set(t)) == n and t[0] == (f"{scene}_lawn", main) and t[n // 2] == (f"{scene}_lawn100", main)
+    assert [w for s, w in t[:n // 2]] == [w for s, w in t[n // 2:]] and (f"{scene}_lawn100", "lawn40x40") in t
 
 
 def test_config(tmp_path):

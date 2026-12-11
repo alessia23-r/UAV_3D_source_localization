@@ -8,8 +8,8 @@ all its trajectories) and the waypoints of the trajectory, in the frame of the s
                                           src/dataset/generate.py; one key per named subset of the trajectory (street,
                                           ...): indices of its waypoints, in flight order
 A trajectory may override its parameters for one scene (per_scene); a nodes trajectory flies over the grid nodes of a
-coarser subset of another serpentine (lawn100: the nodes of lawn40x40 of lawn, at 100 m), so the two flights differ only
-in height; a route trajectory takes the vertices of the scene
+subset of another serpentine (lawn100: the nodes of lawn20x20 of lawn, at 100 m), so the two flights differ only
+in height, and it takes the named subsets of that serpentine on the same nodes (node_subsets); a route trajectory takes the vertices of the scene
 (routes) and exists only for the scenes listed there. A named subset (subsets) is given per scene as
 route vertices on the grid of the serpentine (its waypoints on the route, in route order) or as {"around": k} (the
 ring of lines just outside the buildings grown by margin, builder.footprint(), moved k lines outwards; with
@@ -124,9 +124,28 @@ def around(W, fp, margin, k=0, sides="SENW", near=None):
 
 
 def subsets(W, B, scene, traj):
-    """{name: indices} of the named subsets of the trajectory for this scene."""
+    """{name: indices} of the named subsets of the trajectory for this scene (a nodes trajectory: those of the serpentine
+    it flies over)."""
+    p = CONFIG["trajectories"][traj]
+    if p["kind"] == "nodes":
+        return node_subsets(W, scene, p["of"])
     return {k: route_subset(W, B, scene, traj, k, st)
             for k, st in CONFIG["trajectories"][traj].get("subsets", {}).items() if scene in st}
+
+
+def node_subsets(W, scene, of):
+    """The named subsets of the serpentine `of` of the scene on the waypoints W of a nodes trajectory over it: the same
+    points in the same order, the detours of `of` (not nodes of W) left out."""
+    z = np.load(make(f"{scene}_{of}"))
+    V, out = z["waypoints"], {}
+    for k in z.files:
+        if k in ("sources", "heights", "waypoints"):
+            continue
+        d = np.linalg.norm(V[z[k], None, :2] - W[None, :, :2], axis=2)
+        ok = d.min(1) < 0.05
+        out[k] = d.argmin(1)[ok]
+        print(f"{scene}: subset {k} of {of} {len(ok)} wp -> {ok.sum()} nodes")
+    return out
 
 
 def corner(W, which="NW", frac=0.5):

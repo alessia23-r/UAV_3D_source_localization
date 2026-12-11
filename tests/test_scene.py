@@ -43,7 +43,7 @@ def test_lawn_subsets():
 
 
 def test_grid_nodes():
-    """lawn100 flies over the nodes of lawn40x40 of the serpentine at 20 m, in the same order, without detours."""
+    """grid_nodes: the nodes of a lawn subset of the serpentine at 20 m, in the same order, without detours (lawn100 uses lawn20x20)."""
     from shapely.geometry import box
     from src.scene.layout import grid_nodes
     from src.common.waypoints import select
@@ -53,6 +53,28 @@ def test_grid_nodes():
     want = [p for p in w[select(w, "lawn40x40"), :2] if not (40 < p[0] < 55 and 35 < p[1] < 65)]
     assert np.allclose(n[:, :2], want)
     assert np.array_equal(select(n, "lawn40x40"), np.arange(len(n)))
+
+
+@pytest.mark.parametrize("scene,n,n40,subsets", [("plain", 36, 9, dict(half=18, corners=4, square=4)),
+                                                 ("rural", 60, 15, dict(street=22, lshape=12, half=30, corners=4, square=4)),
+                                                 ("urbandlr", 185, 48, dict(street=13, cross=12, around6=12, half=102, perimeter=49, corners=4, square=4))])
+def test_lawn100(scene, n, n40, subsets):
+    """lawn100: the nodes of lawn20x20 of lawn at 100 m, in the same order, without the detours; the named subsets of lawn
+    on the same points; its lawn40x40 is the lawn100 of the first version (the nodes of lawn40x40 of lawn)."""
+    from src.common.waypoints import select
+    from src.scene.layout import grid_nodes
+    a, b = np.load(make(f"{scene}_lawn")), np.load(make(f"{scene}_lawn100"))
+    W, V = a["waypoints"], b["waypoints"]
+    assert len(V) == n and np.allclose(V[:, 2], 100.0) and np.allclose(V[:, :2], grid_nodes(W, "lawn20x20", f"{scene}_lawn")[:, :2])
+    assert np.array_equal(select(V, "lawn20x20"), np.arange(n))
+    assert np.allclose(V[select(V, "lawn40x40"), :2], grid_nodes(W, "lawn40x40", f"{scene}_lawn")[:, :2]) and len(select(V, "lawn40x40")) == n40
+    assert np.array_equal(a["sources"], b["sources"])
+    got = {k: len(b[k]) for k in b.files if k not in ("sources", "heights", "waypoints")}
+    assert got == subsets
+    for k in got:                                                      # the same points, in the same order
+        P = W[a[k], :2]
+        P = P[np.linalg.norm(P[:, None] - V[None, :, :2], axis=2).min(1) < 0.05]
+        assert np.allclose(V[select(V, k, f"{scene}_lawn100"), :2], P)
 
 
 @pytest.mark.parametrize("name", list(REF))

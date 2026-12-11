@@ -22,7 +22,7 @@ SUB=$(python -c "
 import numpy as np, sys
 from src.scene.layout import make
 print(*[k for k in np.load(make(sys.argv[1])).files if k not in ('sources', 'heights', 'waypoints')])" "$SC" | tail -n 1)
-[[ $SC == *_lawn ]] && SUB="$SUB lawn40x40"                                                      # same nodes as lawn100
+[[ $SC == *_lawn || $SC == *_lawn100 ]] && SUB="$SUB lawn40x40"                                    # lawn100: same nodes and subsets as lawn, at 100 m
 SUB="$SUB $(python -c "
 import json, sys
 print(json.load(open('experiments/tuning.json'))['waypoints'].get(sys.argv[1], ''))" "$SC")"                       # waypoints of the tuning too

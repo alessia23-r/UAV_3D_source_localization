@@ -22,6 +22,9 @@ validation (`06_validation`), then trained again on the train and val sources wi
 2. **The chosen model on every trajectory**, against MUSIC4 and the supervised reference: both networks are trained again for each flight, with the same hyperparameters.
 3. **Error distribution** on every trajectory.
 
+Every flight is flown at 20 m (`lawn`) and at 100 m (`lawn100`, the same nodes and named subsets): the tables have a
+column `height`, the figures show one height at a time.
+
 Errors: 3D, mean over the 3 draws of the known sources (5%); the supervised reference has no draws. `median_2d` and
 `median_vert`: median of the horizontal and of the vertical error (MUSIC4 is much worse in height than in plan, notebook 03). MUSIC4 uses the same waypoints and does not localize every source: its errors are on the
 localized ones only, their share is in `localized`. The comparison is a paired bootstrap on the sources that MUSIC4 localizes, so in its favour; the 5% is divided
@@ -53,7 +56,9 @@ pd.set_option("display.width", 250, "display.max_columns", 50)
 RUNS = final_runs()
 SCENES = list(dict.fromkeys(RUNS["scene"])) if len(RUNS) else []
 if len(RUNS):
-    RUNS["flight"] = [w if sc.endswith("_lawn") else sc.split("_")[1] for sc, w in zip(RUNS["scenario"], RUNS["waypoints"])]
+    RUNS["flight"] = [w if sc.endswith(("_lawn", "_lawn100")) else sc.split("_")[1] for sc, w in zip(RUNS["scenario"], RUNS["waypoints"])]
+    RUNS["height"] = ["100 m" if sc.endswith("_lawn100") else "20 m" for sc in RUNS["scenario"]]
+    RUNS["h"] = [int(sc.endswith("_lawn100")) for sc in RUNS["scenario"]]         # 20 m first
     widest = RUNS.groupby("scenario")["W"].transform("max")                 # MUSIC4 with every waypoint has no name in the file
     RUNS["music"] = [music(r["scenario"], r["waypoints"], "test", r["waypoints"] == "lawn20x20" or r["W"] == w and r["waypoints"] == "all")
                      for (_, r), w in zip(RUNS.iterrows(), widest)]
@@ -74,7 +79,7 @@ def plain_log(a):
 def line(r, n):
     # errors of a network, errors of MUSIC4 and their comparison
     m = json.loads((r["folder"] / "metrics.json").read_text())
-    out = dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=m["n"], **{s: m[s] for s in STATS},
+    out = dict(scene=r["scene"], height=r["height"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=m["n"], **{s: m[s] for s in STATS},
                median_2d=m.get("median_2d"), median_vert=m.get("median_vert"))
     if r["music"] is not None:
         mu, e = r["music"][1], errors(r["folder"])
@@ -135,7 +140,7 @@ plt.tight_layout(); save(fig, "serpentine_cdf.png"); plt.show()
 The network is trained again for every flight, the hyperparameters are always those of the serpentine. First against MUSIC4.
 """),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
-T2 = table(CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False]), "trajectories.csv")
+T2 = table(CHOSEN.sort_values(["scene", "h", "main", "W"], ascending=[True, True, False, False]), "trajectories.csv")
 """)),
     ("md", r"""
 Then against the supervised reference, on the same test sources. `difference`: median of the triplets minus that of the supervised, with its interval (paired bootstrap,
@@ -143,12 +148,12 @@ the 5% divided by the number of flights of the scene). A positive one is what is
 """),
     ("code", when("len(CHOSEN) and SUP", "no supervised reference on the test sources yet (final --supervised)", r"""
 rows = []
-both = [r for _, r in CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False]).iterrows() if (r["scenario"], r["waypoints"]) in SUP]
+both = [r for _, r in CHOSEN.sort_values(["scene", "h", "main", "W"], ascending=[True, True, False, False]).iterrows() if (r["scenario"], r["waypoints"]) in SUP]
 for r in both:
     a, b = errors(r["folder"]), SUP[(r["scenario"], r["waypoints"])]
     ids = a.index.intersection(b.index)
     d, ci = paired_bootstrap(a[ids].values, b[ids].values, alpha=0.05 / sum(x["scene"] == r["scene"] for x in both))
-    rows.append(dict(scene=r["scene"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=len(ids),
+    rows.append(dict(scene=r["scene"], height=r["height"], flight=r["flight"], waypoints=r["W"], model=r["model"], sources=len(ids),
                      **{f"triplets_{s}": v for s, v in loc_stats(a[ids].values).items() if s in STATS},
                      **{f"supervised_{s}": v for s, v in loc_stats(b[ids].values).items() if s in STATS}, difference=d, low=ci[0], high=ci[1],
                      triplets_are="no significant difference" if ci[0] <= 0 <= ci[1] else "better" if d < 0 else "worse"))
@@ -160,41 +165,42 @@ else:
     print("no flight with both networks yet")
 """)),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
-ss = list(dict.fromkeys(T2["scene"]))
-order = CHOSEN.sort_values(["scene", "main", "W"], ascending=[True, False, False])
+order = CHOSEN.sort_values(["scene", "h", "main", "W"], ascending=[True, True, False, False])
 T2["sup"] = [SUP.get((r["scenario"], r["waypoints"])) for _, r in order.iterrows()]
-fig, axes = plt.subplots(1, len(ss), figsize=(5.4 * len(ss), 4.4), squeeze=False)
-for ax, s in zip(axes[0], ss):
-    t = T2[T2["scene"] == s].reset_index(drop=True)
-    x = np.arange(len(t))
-    for i, e in zip(x, t["sup"]):
-        if e is not None:
-            st = loc_stats(e.values)
-            ax.vlines(i - 0.24, st["median"], st["p90"], color="#e69f00", lw=2)
-            ax.plot(i - 0.24, st["median"], "^", color="#e69f00", label="supervised reference, all the positions known")
-    ax.vlines(x, t["median"], t["p90"], color="#0072b2", lw=2)
-    ax.plot(x, t["median"], "o", color="#0072b2", label="chosen model, median (line up to p90)")
-    if "MUSIC4_median" in t:
-        ax.vlines(x + 0.24, t["MUSIC4_median"], t["MUSIC4_p90"], color="0.45", lw=2)
-        ax.plot(x + 0.24, t["MUSIC4_median"], "s", color="0.45", label="MUSIC4, localized sources only")
-        for i, v in zip(x, t["localized"]):
-            if np.isfinite(v):
-                ax.annotate(f"{100 * v:.0f}%", (i, 0.01), xycoords=("data", "axes fraction"), ha="center", fontsize=7, color="0.35")
-    ax.set_xticks(x, [f"{f} ({w})" for f, w in zip(t["flight"], t["waypoints"])], rotation=45, ha="right", fontsize=8)
-    ax.set(yscale="log", title=f"{s}, {t['model'][0]}"); plain_log(ax.yaxis); ax.grid(True, which="both", axis="y", alpha=0.3)
-axes[0, 0].set_ylabel("3D error [m]")
-hl = {l: a for ax in axes[0] for a, l in zip(*ax.get_legend_handles_labels())}
-fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=3, fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
-fig.suptitle("In brackets the waypoints; at the bottom the share of the sources that MUSIC4 localizes", x=0.01, ha="left", fontsize=10)
-plt.tight_layout(); save(fig, "trajectories.png"); plt.show()
+for hh in dict.fromkeys(T2["height"]):
+    ss = list(dict.fromkeys(T2[T2["height"] == hh]["scene"]))
+    fig, axes = plt.subplots(1, len(ss), figsize=(5.4 * len(ss), 4.4), squeeze=False)
+    for ax, s in zip(axes[0], ss):
+        t = T2[(T2["scene"] == s) & (T2["height"] == hh)].reset_index(drop=True)
+        x = np.arange(len(t))
+        for i, e in zip(x, t["sup"]):
+            if e is not None:
+                st = loc_stats(e.values)
+                ax.vlines(i - 0.24, st["median"], st["p90"], color="#e69f00", lw=2)
+                ax.plot(i - 0.24, st["median"], "^", color="#e69f00", label="supervised reference, all the positions known")
+        ax.vlines(x, t["median"], t["p90"], color="#0072b2", lw=2)
+        ax.plot(x, t["median"], "o", color="#0072b2", label="chosen model, median (line up to p90)")
+        if "MUSIC4_median" in t:
+            ax.vlines(x + 0.24, t["MUSIC4_median"], t["MUSIC4_p90"], color="0.45", lw=2)
+            ax.plot(x + 0.24, t["MUSIC4_median"], "s", color="0.45", label="MUSIC4, localized sources only")
+            for i, v in zip(x, t["localized"]):
+                if np.isfinite(v):
+                    ax.annotate(f"{100 * v:.0f}%", (i, 0.01), xycoords=("data", "axes fraction"), ha="center", fontsize=7, color="0.35")
+        ax.set_xticks(x, [f"{f} ({w})" for f, w in zip(t["flight"], t["waypoints"])], rotation=45, ha="right", fontsize=8)
+        ax.set(yscale="log", title=f"{s}, {hh}, {t['model'][0]}"); plain_log(ax.yaxis); ax.grid(True, which="both", axis="y", alpha=0.3)
+    axes[0, 0].set_ylabel("3D error [m]")
+    hl = {l: a for ax in axes[0] for a, l in zip(*ax.get_legend_handles_labels())}
+    fig.legend(hl.values(), hl.keys(), loc="upper center", ncol=3, fontsize=9, bbox_to_anchor=(0.5, 0.0), frameon=False)
+    fig.suptitle(f"Flights at {hh}. In brackets the waypoints; at the bottom the share of the sources that MUSIC4 localizes", x=0.01, ha="left", fontsize=10)
+    plt.tight_layout(); save(fig, "trajectories.png" if hh == "20 m" else "trajectories_100m.png"); plt.show()
 """)),
     ("md", r"""
 ## 3. Error distribution on every trajectory
 Blue: chosen model. Orange: supervised reference. Dotted: MUSIC4 on the same trajectory, which stops below 1 when some sources are not localized.
 """),
     ("code", when("len(CHOSEN)", "no final model yet", r"""
-for s in dict.fromkeys(CHOSEN["scene"]):
-    t = CHOSEN[CHOSEN["scene"] == s].sort_values(["main", "W"], ascending=[False, False])
+for s, hh in dict.fromkeys(zip(CHOSEN["scene"], CHOSEN["height"])):
+    t = CHOSEN[(CHOSEN["scene"] == s) & (CHOSEN["height"] == hh)].sort_values(["main", "W"], ascending=[False, False])
     c = min(5, len(t)); n = int(np.ceil(len(t) / c))
     fig, axes = plt.subplots(n, c, figsize=(3.3 * c, 3.0 * n), squeeze=False, sharex=True, sharey=True)
     for ax in axes.flat[len(t):]:
@@ -213,8 +219,8 @@ for s in dict.fromkeys(CHOSEN["scene"]):
     for ax in axes[:, 0]:
         ax.set_ylabel("share of the sources", fontsize=8)
     fig.supxlabel("3D error [m]", fontsize=9)
-    fig.suptitle(f"{s}, {t['model'].iloc[0]}", x=0.01, ha="left")
-    plt.tight_layout(); save(fig, f"cdf_{s}.png"); plt.show()
+    fig.suptitle(f"{s}, flights at {hh}, {t['model'].iloc[0]}", x=0.01, ha="left")
+    plt.tight_layout(); save(fig, f"cdf_{s}{'' if hh == '20 m' else '_100m'}.png"); plt.show()
 """)),
 ]
 
