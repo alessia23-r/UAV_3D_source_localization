@@ -280,44 +280,50 @@ display(TAB.style.format(precision=1).hide(axis="index"))
 """),
     ("md", r"""
 ## 4. LoS maps
-Top: every waypoint coloured by the share of sources it sees in LoS. Bottom: every source coloured by the number of
+One figure per height, the same columns: at 20 m (`lawn`) and at 100 m (`lawn100`, the same nodes and subsets). Top:
+every waypoint coloured by the share of sources it sees in LoS. Bottom: every source coloured by the number of
 waypoints that see it (clipped at 4: red sources are the ones where MUSIC4 lacks LoS angles), one column per
-(scene, trajectory, subset) in `MAP`.
+(scene, subset) in `MAP`.
 """),
     ("code", r"""
-MAP = [("plain", "lawn", "lawn20x20"), ("rural", "lawn", "street"), ("rural", "lawn", "lshape"),
-       ("urbandlr", "lawn100", "all"), ("urbandlr", "lawn", "street"), ("urbandlr", "lawn", "around6")]
-MAP = [m for m in MAP if m[0] in DATA]
+MAP = [("plain", "lawn20x20"), ("rural", "street"), ("rural", "lshape"),
+       ("urbandlr", "lawn20x20"), ("urbandlr", "street"), ("urbandlr", "around6")]
 CMAP4 = matplotlib.colors.ListedColormap(["#b2182b", "#ef8a62", "#fddbc7", "#d1e5f0", "#4393c3"])
 
-fig, axes = plt.subplots(2, len(MAP), figsize=(5.6 * len(MAP), 10), squeeze=False)
-for j, (scene, t, k) in enumerate(MAP):
-    M, S, Ws, subs = DATA[scene]
-    L = LOS[f"{scene}_{t}"]
-    idx = np.arange(L.shape[1]) if k == "all" else subs[(t, k)]
-    W, l = Ws[t][idx], L[:, idx]
-    for r in range(2):
-        ax = axes[r, j]
-        for name, (V, F) in M.items():
-            if not name.startswith("terrain"):
-                ax.tripcolor(V[:, 0], V[:, 1], F, facecolors=np.ones(len(F)), cmap=matplotlib.colors.ListedColormap(
-                    ["#5aa9e6" if "glass" in name else "#8c8c8c"]), edgecolors="none")
-        ax.set_aspect("equal"); ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
-    a = axes[0, j]
-    a.scatter(S[:, 0], S[:, 1], s=0.2, c="0.85")
-    a.plot(W[:, 0], W[:, 1], "-", c="0.5", lw=0.6)
-    sc_ = a.scatter(W[:, 0], W[:, 1], c=100 * l.mean(0), cmap="viridis", vmin=0, vmax=100, s=40, zorder=5, edgecolors="k", linewidths=0.3)
-    plt.colorbar(sc_, ax=a, shrink=0.6, label="sources in LoS [%]")
-    a.set_title(f"{scene}_{t} ({k}, {len(idx)} wp): LoS per waypoint", fontsize=10)
-    a = axes[1, j]
-    n = np.minimum(l.sum(1), 4)
-    sc_ = a.scatter(S[:, 0], S[:, 1], c=n, cmap=CMAP4, vmin=-0.5, vmax=4.5, s=1.5)
-    a.plot(W[:, 0], W[:, 1], "-o", c="k", lw=0.8, ms=2)
-    cb = plt.colorbar(sc_, ax=a, shrink=0.6, ticks=range(5), label="LoS waypoints per source")
-    cb.ax.set_yticklabels(["0", "1", "2", "3", ">= 4"])
-    a.set_title(f"{scene}_{t} ({k}): {100 * (l.sum(1) < 4).mean():.1f}% of sources with < 4 LoS", fontsize=10)
-plt.tight_layout(); fig.savefig(OUT / "los_maps.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+
+def los_maps(t):
+    # the LoS maps of MAP for the flights at one height
+    cols = [(scene, k) for scene, k in MAP if scene in DATA and (t, k) in DATA[scene][3]]
+    fig, axes = plt.subplots(2, len(cols), figsize=(5.6 * len(cols), 10.4), squeeze=False)
+    for j, (scene, k) in enumerate(cols):
+        M, S, Ws, subs = DATA[scene]
+        idx = subs[(t, k)]
+        W, l = Ws[t][idx], LOS[f"{scene}_{t}"][:, idx]
+        for r in range(2):
+            ax = axes[r, j]
+            for name, (V, F) in M.items():
+                if not name.startswith("terrain"):
+                    ax.tripcolor(V[:, 0], V[:, 1], F, facecolors=np.ones(len(F)), cmap=matplotlib.colors.ListedColormap(
+                        ["#5aa9e6" if "glass" in name else "#8c8c8c"]), edgecolors="none")
+            ax.set_aspect("equal"); ax.set_xlabel("x [m]"); ax.set_ylabel("y [m]")
+        a = axes[0, j]
+        a.scatter(S[:, 0], S[:, 1], s=0.2, c="0.85")
+        a.plot(W[:, 0], W[:, 1], "-", c="0.5", lw=0.6)
+        sc_ = a.scatter(W[:, 0], W[:, 1], c=100 * l.mean(0), cmap="viridis", vmin=0, vmax=100, s=40, zorder=5, edgecolors="k", linewidths=0.3)
+        plt.colorbar(sc_, ax=a, shrink=0.6, label="sources in LoS [%]")
+        a.set_title(f"{scene}: {k} at {HEIGHT[t]}, {len(idx)} wp\nLoS per waypoint", fontsize=10)
+        a = axes[1, j]
+        n = np.minimum(l.sum(1), 4)
+        sc_ = a.scatter(S[:, 0], S[:, 1], c=n, cmap=CMAP4, vmin=-0.5, vmax=4.5, s=1.5)
+        a.plot(W[:, 0], W[:, 1], "-o", c="k", lw=0.8, ms=2)
+        cb = plt.colorbar(sc_, ax=a, shrink=0.6, ticks=range(5), label="LoS waypoints per source")
+        cb.ax.set_yticklabels(["0", "1", "2", "3", ">= 4"])
+        a.set_title(f"{scene}: {k} at {HEIGHT[t]}\n{100 * (l.sum(1) < 4).mean():.1f}% of sources with < 4 LoS", fontsize=10)
+    fig.suptitle(f"Line of sight, flights at {HEIGHT[t]}", x=0.01, ha="left", fontsize=16, fontweight="bold")
+    plt.tight_layout(); fig.savefig(OUT / f"los_maps{SUFFIX[t]}.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """),
+    ("code", "los_maps(\"lawn\")"),
+    ("code", "los_maps(\"lawn100\")"),
     ("md", r"""
 ## 5. Trajectories and subsets
 Every scene with its options, one figure per height: lawn20x20, the named subsets of its serpentine
