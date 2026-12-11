@@ -30,6 +30,7 @@ than 4 usable waypoints (estimated SNR above eta) is not localized.
    flight is planar, so near a waypoint the 4 strongest waypoints see the source from above with nearly parallel
    lines, which cross well in plan and badly in height.
 6. **Every flight** on the cells map, one figure per scene.
+7. **Direction error against the angle from the vertical**, `lawn40x40` against `lawn100` (same nodes, 20 and 100 m).
 
 It reads only `results/music/` (written by `slurm/receiver.sh`) and the received files; what is not there yet is
 skipped. The medians of two flights are comparable only together with the share of localized sources: a flight that
@@ -440,6 +441,79 @@ for scene in SCENES:
     fig.suptitle(f"MUSIC4, {scene}: mean 3D error in cells of {CELL:g} x {CELL:g} m on every flight "
                  "(light blue: not localized; grey: buildings)", x=0.01, ha="left")
     plt.tight_layout(); fig.savefig(OUT / f"cells_{scene}_flights.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+""")),
+    ("md", r"""
+## 7. Direction error against the angle from the vertical
+Why `lawn100` localizes better than `lawn40x40` with the same nodes. Test sources, the same nodes at 20 m (`lawn40x40`)
+and at 100 m (`lawn100`). For every usable link (estimated SNR above eta) the angle between the direction from MUSIC
+and the true direction from the drone to the source, against the angle of the true direction from the vertical below
+the drone (0: the source right under the drone; the array is horizontal, so 90 is along its plane).
+- top: median direction error per bin of `ABIN` degrees (bins with fewer than 50 links left out), every usable link;
+- bottom: where the 4 links used by MUSIC4 for each source (the strongest usable ones) fall, share per bin.
+
+The table gives, for the links used by MUSIC4, the median angle from the vertical and the median direction error with
+its 95% bootstrap interval (links of the same source are not independent, so the interval is optimistic).
+"""),
+    ("code", when("any(k[2] == 'test' and k[3] in ('lawn40x40', 'all') for k in M)", "no MUSIC4 on the test sources yet", r"""
+from src.music.steering import direction
+from src.music.triangulate import MAX_WP
+from src.charting.common.data import load_received
+
+ABIN = 5.0
+PAIR = [("lawn40x40", "lawn", "lawn40x40", "20 m"), ("lawn100", "lawn100", "all", "100 m")]
+
+
+def link_angles(scene, traj, wp):
+    # per usable link of the test sources: angle from the vertical, direction error, used by MUSIC4 or not
+    f = MDIR / f"{scene}_{traj}_test{'' if wp == 'all' else '_' + wp}.npz"
+    if not f.exists():
+        return None
+    z, rec = np.load(f), load_received(f"{scene}_{traj}")
+    ids, phi, th = z["ids"], z["phi"], z["theta"]
+    ok = np.isfinite(phi)                                          # usable and switched on
+    snr = np.where(ok, rec["snr"][ids], -np.inf)
+    rank = np.argsort(np.argsort(-snr, axis=1), axis=1)
+    used = ok & (rank < MAX_WP) & (ok.sum(1, keepdims=True) >= MAX_WP)
+    s, w = np.nonzero(ok)
+    v = z["true"][s] - rec["q"][w]
+    u_true = v / np.linalg.norm(v, axis=1, keepdims=True)
+    u_est = direction(np.deg2rad(phi[s, w]), np.deg2rad(th[s, w]))
+    err = np.degrees(np.arccos(np.clip((u_true * u_est).sum(1), -1, 1)))
+    nadir = np.degrees(np.arccos(np.clip(-u_true[:, 2], -1, 1)))
+    return dict(err=err, nadir=nadir, used=used[s, w])
+
+
+A = {(scene, name): r for scene in SCENES for name, traj, wp, _ in PAIR
+     if (scene, traj, "test", wp) in M and (r := link_angles(scene, traj, wp)) is not None}
+scenes = [sc for sc in SCENES if all((sc, p[0]) in A for p in PAIR)]
+if not scenes:
+    print("no scene with both lawn40x40 and lawn100 on the test sources yet")
+else:
+    edges = np.arange(0, 90 + ABIN, ABIN)
+    mid = (edges[:-1] + edges[1:]) / 2
+    fig, axes = plt.subplots(2, len(scenes), figsize=(5.4 * len(scenes), 7.2), squeeze=False, sharex=True)
+    rows = []
+    for j, scene in enumerate(scenes):
+        for i, (name, _, _, h) in enumerate(PAIR):
+            r = A[(scene, name)]
+            b = np.digitize(r["nadir"], edges) - 1
+            med = [np.median(r["err"][b == k]) if (b == k).sum() >= 50 else np.nan for k in range(len(mid))]
+            c = plt.get_cmap("tab10")(i)
+            axes[0, j].plot(mid, med, "-o", c=c, ms=3, label=f"{name} ({h})")
+            u = r["used"]
+            axes[1, j].step(mid, np.bincount(b[u], minlength=len(mid))[:len(mid)] / u.sum(), where="mid", c=c, label=f"{name} ({h})")
+            lo, hi = bootstrap_median_ci(r["err"][u])
+            rows.append(dict(scene=scene, flight=name, height=h, links_used=int(u.sum()),
+                             angle_from_vertical=np.median(r["nadir"][u]), direction_error=np.median(r["err"][u]),
+                             ci=f"[{lo:.2f}, {hi:.2f}]", direction_error_all=np.median(r["err"])))
+        axes[0, j].set(title=scene, ylabel="median direction error [deg]")
+        axes[1, j].set(xlabel="true direction, angle from the vertical [deg]", ylabel="share of the links used by MUSIC4")
+        for a in axes[:, j]:
+            a.grid(True, alpha=0.3); a.legend(fontsize=7)
+    plt.tight_layout(); fig.savefig(OUT / "angle_vertical.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+    D = pd.DataFrame(rows)
+    D.to_csv(OUT / "angle_vertical.csv", index=False)
+    display(D.style.format({"angle_from_vertical": "{:.1f}", "direction_error": "{:.2f}", "direction_error_all": "{:.2f}"}).hide(axis="index"))
 """)),
 ]
 
