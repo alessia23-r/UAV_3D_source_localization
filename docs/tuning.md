@@ -54,6 +54,8 @@ lower bound. Notebooks `04_chart_maps` and `08_results`.
 ## The `experiments` folder
 
 `configs/` holds the defaults (`csi.json`, `feat.json`, `scenarios.json`); `experiments/` says what to try on top of
-them. `tuning.json` is the search space and the rules of the tuning, `calibration.json` the grid of the calibration
-network. `input.json` and `csi/`, `feat/` are experiment files of the screening before the tuning, read by
-`src/charting/common/queue.py`: every entry is a run with a few changes to the default config.
+them: `tuning.json`, the search space and the rules of the tuning (read by `tuning.py` and by `receiver.sh`, which writes
+the input files of the scenarios listed there), and `calibration.json`, the grid of the calibration network. The
+experiment files of the screening before the tuning (`input.json`, `csi/half_right.json`, `feat/half_right.json`, read by
+`src/charting/common/queue.py`) were moved to `old/experiments/` on 12 December: nothing in the current pipeline uses
+them, they record how the preliminary results were made.

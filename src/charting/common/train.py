@@ -26,6 +26,7 @@ import argparse
 import copy
 import importlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -116,6 +117,52 @@ def to_device(X, mask, mu, sd, device, keep, chunk=1024, scale=None):
     return Xg
 
 
+class HostInputs:
+    """The input matrix left where it is (X memory mapped on the disk, or in RAM): every batch is read, standardised,
+    converted to float16 and moved to the device only when it is asked for, with the same operations, in the same order,
+    as to_device. So a batch holds exactly the numbers of the same rows of the matrix that to_device would put on the
+    device: the training does not change, only the memory it needs on the device (one batch instead of the whole matrix).
+    Indexing as with that matrix: a tensor or array of rows (repeated rows allowed) or a slice; len() is S."""
+
+    def __init__(self, X, mask, mu, sd, device, keep, scale=None):
+        self.X, self.mask, self.mu, self.sd, self.device = X, mask, mu, sd, device
+        self.keep, self.scale = np.asarray(keep), scale
+
+    def __len__(self):
+        return self.X.shape[0]
+
+    def __getitem__(self, idx):
+        rows = np.arange(len(self))[idx] if isinstance(idx, slice) else \
+            (idx.cpu().numpy() if torch.is_tensor(idx) else np.asarray(idx))
+        u, inv = np.unique(rows, return_inverse=True)                  # sorted rows: faster on a memory mapped file
+        x = np.asarray(self.X[u], np.float32)[:, self.keep]
+        if self.scale is not None:
+            x = x * self.scale[u, None, None]
+        x = (x - self.mu) / self.sd
+        x[~self.mask[u]] = 0
+        return torch.from_numpy(x.astype(np.float16)[inv.ravel()]).to(self.device)
+
+
+HOST_SHARE = 0.4          # matrix larger than this share of the memory of the GPU: left on the host
+
+
+def inputs(X, mask, mu, sd, device, keep, scale=None, log=print):
+    """The standardised inputs for the network: the whole matrix on the device (to_device) or, when it would take more
+    than HOST_SHARE of the memory of the GPU, left on the host and moved batch by batch (HostInputs). The two give the
+    same numbers (tests/test_host_inputs.py). Environment variable CHART_INPUTS=gpu or host forces one of them."""
+    S, W, D = X.shape[0], len(keep), X.shape[2]
+    need = S * W * D * 2                                               # float16
+    where = os.environ.get("CHART_INPUTS", "auto")
+    if where == "auto":
+        dev = torch.device(device)
+        total = torch.cuda.get_device_properties(dev).total_memory if dev.type == "cuda" else float("inf")
+        where = "host" if need > HOST_SHARE * total else "gpu"
+    log(f"inputs {need / 2 ** 30:.1f} GB in float16: {'on the device' if where == 'gpu' else 'left on the host, moved batch by batch'}")
+    if where == "host":
+        return HostInputs(X, mask, mu, sd, device, keep, scale=scale)
+    return to_device(X, mask, mu, sd, device, keep, scale=scale)
+
+
 def optimizer(net, lr, wd):
     """AdamW; the weight decay acts only on the weights, not on biases, normalisation layers and learned tokens."""
     decay = [p for n, p in net.named_parameters() if p.ndim > 1 and n.split(".")[-1] not in ("uw", "cls")]
@@ -146,7 +193,7 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
     train = split["train"]
     has_input = mask.any(1)
     mu, sd = standardise(X, mask, train, keep, seed=tc["seed"], scale=scale)
-    Xg = to_device(X, mask, mu, sd, device, keep, scale=scale)
+    Xg = inputs(X, mask, mu, sd, device, keep, scale=scale, log=log)
     Mg = torch.from_numpy(mask).float().to(device)
     sup = supervised.is_supervised(cfg)
     trip = supervised.Sources(train, has_input, device, tc["seed"]) if sup else \

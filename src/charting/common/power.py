@@ -102,7 +102,7 @@ def evaluate(out, scenario, cfg, net_name, net, mu, sd, cond, device):
     if f.exists():
         return dict(np.load(f))
     d = data(scenario, cfg, cond, SEED_TEST)
-    Xg = T.to_device(d["X"], d["mask"], mu, sd, device, d["cols"], scale=d["scale"])
+    Xg = T.inputs(d["X"], d["mask"], mu, sd, device, d["cols"], scale=d["scale"])
     Z = T.chart(net, Xg, torch.from_numpy(d["mask"]).float().to(device))
     _, err = T.evaluate(Z, d["pos"], d["split"], d["mask"], cfg, device)
     np.savez(f, **err)

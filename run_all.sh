@@ -6,7 +6,7 @@
 #   3 receiver                     data/received/<scenario>_N1_P20.npz                        (src/receiver/make_received.py)
 #   4 MUSIC4 on val and test       results/music/<scenario>_<set>.npz                         (src/music/run.py)
 #   5 charting experiments         results/charting/<scenario>/...                            (src/charting/common/queue.py)
-# Usage:  ./run_all.sh plain_circle [rural_circle ...] [-- experiments/input.json experiments/csi/architectures.json]
+# Usage:  ./run_all.sh plain_circle [rural_circle ...] [-- <experiment files>]     (e.g. the screening ones in old/experiments/)
 # Step 5 runs only the experiment files given after --, on the scenarios listed in each file.
 set -euo pipefail
 cd "$(dirname "$0")"

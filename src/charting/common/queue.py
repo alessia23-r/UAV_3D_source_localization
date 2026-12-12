@@ -2,7 +2,7 @@
 A list of charting runs from an experiment file, one at a time (each in its own process, so the GPU memory is
 freed), skipping the runs that already have metrics.json: after a stop the queue starts again where it was.
 
-    python -m src.charting.common.queue experiments/csi/architectures.json [--dry]
+    python -m src.charting.common.queue old/experiments/csi/half_right.json [--dry]      (the screening files are in old/experiments/)
 
 Experiment file:
     {

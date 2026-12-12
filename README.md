@@ -47,10 +47,12 @@ Audibility threshold of the receiver: eta = -12 dB (`ETA_DB`, `notebooks/01_thre
      `models.py` row encoders mlp, linear, cnn (1D along the delay), array (3D over the 4 x 4 antennas and delay)
    - `feat/`: covariance + ADP. `features.py`, `input.py`; `models.py` two branches with fusion
    - one run: `python -m src.charting.common.train --pipeline csi --scenario rural_circle --name base_s0 [--set model.head=tf]`
-   - an experiment: `python -m src.charting.common.queue experiments/csi/architectures.json`
+   - an experiment file (a list of runs, each a few changes to the default config):
+     `python -m src.charting.common.queue <file>.json`
    - table: `python -m src.charting.common.evaluate --scenarios rural_circle --runs csi/base_csi_s0 feat/base_feat_s0 [--groups]`
-   - configs: `configs/csi.json`, `configs/feat.json`; experiments: `experiments/input.json`,
-     `experiments/<csi|feat>/architectures.json`, `experiments/<csi|feat>/losses.json`; results in
+   - configs: `configs/csi.json`, `configs/feat.json`; experiments: `experiments/tuning.json` (the tuning) and
+     `experiments/calibration.json` (the calibration network); the experiment files of the screening before the tuning
+     are in `old/experiments/` (not in git); results in
      `results/charting/<scenario>/<pipeline>/<run>/`
 6. `src/metrics`: errors and paired bootstrap, the same for both
 
