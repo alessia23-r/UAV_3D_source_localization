@@ -1,7 +1,7 @@
 {
   "_what": "Hyperparameter tuning (src/charting/common/tuning.py): one study per scenario, pipeline and head, with the same space and number of trials",
   "_space": "key of the config -> list of values, {\"range\": [low, high]} or {\"log\": [low, high]} (logarithmic scale); model.dims is explained in src/charting/common/blocks.py. Everything else stays as in configs/<pipeline>.json (triplets and loss too)",
-  "waypoints": {"plain_lawn": "lawn20x20", "rural_lawn": "lawn20x20"},
+  "waypoints": {"plain_lawn": "lawn20x20", "rural_lawn": "lawn20x20", "urbandlr_lawn": "lawn20x20"},
   "trials": 50,
   "sobol": 10,
   "checks": [0.5, 0.75],
