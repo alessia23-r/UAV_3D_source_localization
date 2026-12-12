@@ -36,7 +36,7 @@ and the same named subsets). The figures show the two heights apart, one figure 
    lines, which cross well in plan and badly in height.
 6. **Every flight** on the cells map, one figure per scene and height.
 7. **Direction error against the angle from the vertical**: the same flight at 20 and at 100 m.
-8. **Every flight at 20 m and at 100 m** side by side, with the significance of the difference.
+8. **Every flight at 20 m and at 100 m** side by side; the significance of the difference in its table.
 
 It reads only `results/music/` (written by `slurm/receiver.sh`) and the received files; what is not there yet is
 skipped. The medians of two flights are comparable only together with the share of localized sources: a flight that
@@ -551,9 +551,9 @@ if rows:
 ## 8. Every flight at 20 m and at 100 m
 Test sources. One panel per scene, one column per flight that has MUSIC4 at both heights: the median 3D error of the
 localized sources at 20 m (blue) and at 100 m (orange) with their 95% bootstrap intervals, joined by a line. Below
-the name of the flight the share of localized sources at 20 / 100 m. A star marks the flights where the difference is
-significant: paired bootstrap of the median on the sources localized at both heights (the `vs 20 m` column of
-section 1), interval without 0.
+the name of the flight the share of localized sources at 20 / 100 m. The table below gives the difference with its
+significance: paired bootstrap of the median on the sources localized at both heights (the `vs 20 m` column of
+section 1), **yes** where the interval does not contain 0.
 """),
     ("code", when("any(k[1] == 'lawn100' and k[2] == 'test' for k in M)", "no MUSIC4 at 100 m on the test sources yet", r"""
 C20, C100 = "#1f77b4", "#ff7f0e"
@@ -579,15 +579,13 @@ else:
             both = e20.dropna().index.intersection(e100.dropna().index)
             dm, (a, b) = paired_bootstrap(e100[both].values, e20[both].values) if len(both) > 1 else (np.nan, (np.nan, np.nan))
             sig = a > 0 or b < 0
-            if sig:
-                ax.text(i, max(pts[0][3], pts[1][3]), "*", ha="center", va="bottom", fontsize=14)
             labels.append(f"{f}\n{pts[0][4]:.0%} / {pts[1][4]:.0%}")
             rows.append(dict(scene=scene, flight=f, median_20m=pts[0][1], ci_20m=f"[{pts[0][2]:.2f}, {pts[0][3]:.2f}]",
                              median_100m=pts[1][1], ci_100m=f"[{pts[1][2]:.2f}, {pts[1][3]:.2f}]",
                              localized_20m=pts[0][4], localized_100m=pts[1][4],
                              **{"100 m - 20 m [m]": f"{dm:+.2f} [{a:+.2f}, {b:+.2f}]", "significant": "yes" if sig else "no"}))
         ax.set_xticks(range(len(labels))); ax.set_xticklabels(labels, fontsize=8)
-        ax.set(title=scene, ylabel="median 3D error [m]"); ax.set_ylim(0, ax.get_ylim()[1] * 1.12)        # room for the stars
+        ax.set(title=scene, ylabel="median 3D error [m]"); ax.set_ylim(bottom=0)
         ax.grid(True, axis="y", alpha=0.3)
         ax.plot([], [], "o", c=C20, label="20 m"); ax.plot([], [], "o", c=C100, label="100 m"); ax.legend(fontsize=8, loc="upper left")
     fig.suptitle("MUSIC4, every flight at 20 m and at 100 m (test; under the name: localized at 20 / 100 m)", x=0.01, ha="left")
