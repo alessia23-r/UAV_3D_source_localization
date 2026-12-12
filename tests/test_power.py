@@ -45,13 +45,16 @@ def test_study(tmp_path, monkeypatch):
     cfg = dict(cfg, waypoints="all", eval_set="val")
     S, W = X.shape[:2]
     g = np.random.default_rng(2)
-    noise = {p: (0.3 if p == 10 else 0.1 if p == 20 else 0.03) * g.standard_normal(X.shape).astype(np.float32) for p in PW.POWERS}
+    base = g.standard_normal(X.shape).astype(np.float32)
+    noisy = {p: X + 0.3 * 10 ** (-p / 20) * base for p in PW.SWEEP}           # less noise at a higher power
     snr = {p: g.normal(p, 2, (S, W)) for p in PW.POWERS}
 
     def fake_data(scenario, cfg_, name, seed):
-        p = PW.p_of(name)
-        idx = np.random.default_rng(seed).integers(3, size=S) if name == "mix" else np.full(S, PW.POWERS.index(p))
-        Xn = np.stack([X + noise[q] for q in PW.POWERS])[idx, np.arange(S)]
+        if name == "mix":
+            idx = np.random.default_rng(seed).integers(len(PW.POWERS), size=S)
+            Xn = np.stack([noisy[q] for q in PW.POWERS])[idx, np.arange(S)]
+        else:
+            Xn = noisy[PW.p_of(name)]
         return dict(X=Xn, mask=mask, pos=pos, split=split, cols=np.arange(W), scale=None)
 
     def fake_rec(scenario, p_tx_dbm=20.0):
@@ -66,7 +69,9 @@ def test_study(tmp_path, monkeypatch):
     PW.main("x", "feat", "gru", device="cpu")
     out = tmp_path / "results" / "power" / "x" / "feat_gru"
     t = pd.read_csv(out / "summary.csv")
-    assert len(t) == 4 * 6 and set(t["way"]) == {"P10", "P20", "P30", "mix", "ens_true", "ens_est"}
+    n = len(PW.CONDS) * (len(PW.NETS) + 2) + len(PW.EXTRA)                # the sweep: P20 only
+    assert len(t) == n and set(t["way"]) == set(PW.NETS) | {"ens_true", "ens_est"}
+    assert set(t[t.way == "P20"]["condition"]) == set(PW.CONDS) | set(PW.EXTRA) and set(PW.EXTRA) & set(t[t.way == "P10"]["condition"]) == set()
     for c in PW.CONDS:
         z = np.load(out / f"power_{c}.npz")
         ens = np.load(out / f"eval_ens_true_on_{c}.npz")

@@ -3,18 +3,22 @@ Sources at different transmit powers: does a network trained at one power locali
 helps? Quick study on one scenario and one network (the default config of the tuning, no tuning), on the val sources
 (the test sources are never used here). Notebook: notebooks/power_test.ipynb.
 
-Received files of the other powers first (the ray tracing does not change, only the noise of the receiver):
-    python -m src.receiver.make_received plain_lawn --p-tx 10 --workers 8      (and --p-tx 30)
-    python -m src.music.run plain_lawn --set val --p-tx 10 --workers 8         (MUSIC4 at the same powers, and 20, 30)
+Received files of the other powers first (the ray tracing does not change: the source transmits at another power, the
+noise of the receiver is the same), for every power in SWEEP (slurm/power.sh does all of this):
+    python -m src.receiver.make_received plain_lawn --p-tx 10 --workers 8
+    python -m src.music.run plain_lawn --set val --p-tx 10 --workers 8         (MUSIC4 at the same powers)
 then
     python -m src.charting.common.power --scenario plain_lawn --pipeline feat --head gru [--steps 8000]
 
+Phones (3GPP power class 3) transmit at most 23 dBm and the network sets their power down to -40 dBm; 30 dBm is above
+a phone, kept as an upper case.
 Trained networks (same config, same seed, only the input changes):
-    P10, P20, P30   all the train sources at that power
-    mix             every train source at one of the powers, drawn at random (seed 0)
+    P0, P10, P20, P30   all the train sources at that power
+    mix                 every train source at one of these powers, drawn at random (seed 0)
 Test conditions, every val source:
-    P10, P20, P30   at that power (known sources of the calibration too)
+    P0 ... P30      at that power (known sources of the calibration too)
     mix             at one of the powers drawn at random (seed 1, not the draw of the training)
+Range of the network trained at 20 dBm: P20 also on every power of SWEEP (steps of 2 to 5 dB).
 Ways to localize, in every condition:
     each network alone; ens_true: the network of the true power of the source; ens_est: the network of the power
     estimated at the receiver from the largest SNR among the usable waypoints of the source (the nearest power class:
@@ -37,9 +41,11 @@ from src.charting.common.tuning import TUNING, config
 from src.common.waypoints import select
 from src.metrics.metrics import STATS, loc_stats
 
-POWERS = (10.0, 20.0, 30.0)
-NETS = ("P10", "P20", "P30", "mix")
-CONDS = ("P10", "P20", "P30", "mix")
+POWERS = (0.0, 10.0, 20.0, 30.0)
+NETS = tuple(f"P{p:g}" for p in POWERS) + ("mix",)
+CONDS = NETS
+SWEEP = (0.0, 5.0, 10.0, 14.0, 17.0, 20.0, 23.0, 26.0, 30.0)                 # P20 only: the range it covers
+EXTRA = tuple(f"P{p:g}" for p in SWEEP if f"P{p:g}" not in CONDS)
 SEED_TRAIN, SEED_TEST = 0, 1
 
 
@@ -120,7 +126,7 @@ def main(scenario, pipeline, head, steps=None, device=None):
     out = ROOT / "results" / "power" / scenario / f"{pipeline}_{head}"
     out.mkdir(parents=True, exist_ok=True)
     f = out / "config.json"
-    rules = dict(cfg, powers=POWERS, nets=NETS, conds=CONDS, seed_train=SEED_TRAIN, seed_test=SEED_TEST)
+    rules = dict(cfg, powers=POWERS, nets=NETS, conds=CONDS, sweep=SWEEP, seed_train=SEED_TRAIN, seed_test=SEED_TEST)
     if f.exists() and json.loads(f.read_text()) != json.loads(json.dumps(rules)):
         raise SystemExit(f"{f} has other settings: move the folder away")
     f.write_text(json.dumps(rules, indent=2))
@@ -137,7 +143,7 @@ def main(scenario, pipeline, head, steps=None, device=None):
     E = {}
     for n in NETS:
         net, mu, sd = trained(out, scenario, cfg, n, device)
-        for c in CONDS:
+        for c in CONDS + (EXTRA if n == "P20" else ()):
             E[(n, c)] = evaluate(out, scenario, cfg, n, net, mu, sd, c, device)
             print(f"{n} on {c}: median {stats(E[(n, c)]['e3d'])['median']:.2f} m", flush=True)
         del net
@@ -157,6 +163,11 @@ def main(scenario, pipeline, head, steps=None, device=None):
                              median_2d=float(np.mean(np.median(r["e2d"], axis=1))),
                              median_vert=float(np.mean(np.median(r["ez"], axis=1))),
                              class_accuracy=float((est[ids] == true[ids]).mean()) if way == "ens_est" else np.nan))
+    for c in EXTRA:
+        r = E[("P20", c)]
+        rows.append(dict(condition=c, way="P20", n=len(r["ids"]), **stats(r["e3d"]),
+                         median_2d=float(np.mean(np.median(r["e2d"], axis=1))),
+                         median_vert=float(np.mean(np.median(r["ez"], axis=1))), class_accuracy=np.nan))
     pd.DataFrame(rows).to_csv(out / "summary.csv", index=False)
     print(f"-> {out / 'summary.csv'}", flush=True)
 
