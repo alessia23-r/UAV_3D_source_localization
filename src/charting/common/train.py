@@ -34,7 +34,8 @@ import torch
 
 from src.charting.common.blocks import n_params
 from src.charting.common.calibrate import calibrate
-from src.charting.common.data import ROOT, load_received
+from src.charting.common.data import CACHE, ROOT, load_received, mix
+from src.common.config import P_TX_DBM
 from src.charting.common import supervised
 from src.charting.common.losses import triplet, multi_view
 from src.charting.common.triplets import TrueTriplets
@@ -228,8 +229,20 @@ def evaluate(Z, pos, split, mask, cfg, device=None):
 
 def load(scenario, cfg):
     """What fit and evaluate need: X, mask of the kept waypoints, positions, split, keep (the kept waypoints), cols (their
-    columns in X), scale (a factor per source, or None), W_all."""
-    rec = load_received(scenario)
+    columns in X), scale (a factor per source, or None), W_all.
+    cfg "p_tx": transmit power of the received file (default 20 dBm); a list of powers: every source takes one of them at
+    random (seed cfg "p_tx_seed", default 0), the same for all its waypoints ("p_choice" in the output: index in the list)."""
+    p = cfg.get("p_tx", P_TX_DBM)
+    if isinstance(p, (list, tuple)):
+        parts = [load(scenario, dict(cfg, p_tx=float(x))) for x in p]
+        seed = cfg.get("p_tx_seed", 0)
+        choice = np.random.default_rng(seed).integers(len(p), size=len(parts[0]["pos"]))
+        tag = f"{cfg['pipeline']}_{cfg.get('waypoints', 'all')}_" + "_".join(f"{k}{v}" for k, v in sorted(cfg["input"].items()))
+        f = CACHE / f"{scenario}_Pmix{'-'.join(f'{float(x):g}' for x in p)}_s{seed}_{tag.rstrip('_')}.npy"
+        X, mask, scale = mix([d["X"] for d in parts], [d["cols"] for d in parts], [d["mask"] for d in parts],
+                             [d["scale"] for d in parts], choice, f)
+        return dict(parts[0], X=X, mask=mask, scale=scale, cols=np.arange(mask.shape[1]), p_choice=choice)
+    rec = load_received(scenario, p_tx_dbm=float(p))
     wp = cfg.get("waypoints", "all")
     keep = select(rec["q"], wp, scenario)                             # switched off waypoints: their rows are removed
     X, cols, scale = pipeline_modules(cfg["pipeline"])[0].build(rec, scenario, cfg["input"], keep=keep, name=wp)

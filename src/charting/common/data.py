@@ -8,6 +8,10 @@ usable waypoints. What a row holds is decided by the pipeline (src/charting/csi/
 The matrices are written once to data/inputs/<scenario>_<tag>.npy (float32, memory mapped). With a part of the waypoints
 (config "waypoints") this file is used if it is there, otherwise a smaller one is written with those waypoints only,
 <scenario>_<tag>_<waypoints>.npy; both give the same input, and they can be deleted and written again at any time.
+
+Transmit power: the received file of another power (make_received.py --p-tx) gives the files
+<scenario>_P<p>_<tag>...npy; the default power (20 dBm) keeps the names above. mix() puts together, source by source,
+the inputs of several powers (training with sources at different powers, src/charting/common/power.py).
 """
 import os
 import socket
@@ -15,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.common.config import NOISE_FIGURE_DB
+from src.common.config import NOISE_FIGURE_DB, P_TX_DBM
 from src.common.split import split_sources
 from src.receiver.make_received import open_received
 
@@ -23,9 +27,9 @@ ROOT = Path(__file__).resolve().parents[3]
 CACHE = ROOT / "data" / "inputs"
 
 
-def load_received(scenario, nf_db=NOISE_FIGURE_DB):
+def load_received(scenario, nf_db=NOISE_FIGURE_DB, p_tx_dbm=P_TX_DBM):
     """Everything charting needs from the received file, per source and waypoint (h_hat stays lazy)."""
-    z = open_received(scenario, nf_db=nf_db)
+    z = open_received(scenario, p_tx_dbm=p_tx_dbm, nf_db=nf_db)
     s, w = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = int(s.max()) + 1, int(w.max()) + 1
     row = -np.ones((S, W), int)
@@ -41,7 +45,13 @@ def load_received(scenario, nf_db=NOISE_FIGURE_DB):
     q = np.zeros((W, 3))
     q[w] = z["drone_pos"]
     return dict(file=z, S=S, W=W, row=row, mask=mask, snr=snr, lhat=lhat, pos=pos, q=q,
-                eta=float(z["eta_db"]), split=split_sources(S))
+                eta=float(z["eta_db"]), split=split_sources(S), p_tx=float(p_tx_dbm))
+
+
+def power_tag(rec):
+    """'' at the default power, '_P<p>' otherwise (names of the input files)."""
+    p = rec.get("p_tx", P_TX_DBM)
+    return "" if p == P_TX_DBM else f"_P{p:g}"
 
 
 def whole(rec, keep):
@@ -51,8 +61,9 @@ def whole(rec, keep):
 
 def matrix_file(rec, scenario, tag, keep=None, name=None):
     """File of the input matrix and if it has every waypoint."""
-    f = CACHE / f"{scenario}_{tag}.npy"
-    return (f, True) if whole(rec, keep) or f.exists() else (CACHE / f"{scenario}_{tag}_{name}.npy", False)
+    sc = scenario + power_tag(rec)
+    f = CACHE / f"{sc}_{tag}.npy"
+    return (f, True) if whole(rec, keep) or f.exists() else (CACHE / f"{sc}_{tag}_{name}.npy", False)
 
 
 def cached_matrix(rec, scenario, tag, D, fill, rebuild=False, chunk=8192, keep=None, name=None):
@@ -81,6 +92,29 @@ def cached_matrix(rec, scenario, tag, D, fill, rebuild=False, chunk=8192, keep=N
     if X.shape != shape:
         raise ValueError(f"{f}: {X.shape} instead of {shape}, made with another layout: delete it")
     return X, cols
+
+
+def mix(Xs, colss, masks, scales, choice, f, chunk=1024):
+    """Source s takes its rows, mask and scale from power choice[s]. One entry per power: Xs the input matrices, colss
+    the columns of the kept waypoints in them, masks (S, kept), scales (S,) or all None. The matrix has only the kept
+    waypoints, in their order (its columns: 0, 1, ...); it is written to f (float32, memory mapped) if it is not there.
+    Returns X, mask, scale."""
+    S, W, D = Xs[0].shape[0], masks[0].shape[1], Xs[0].shape[2]
+    if not f.exists():
+        tmp = f.with_suffix(f".{socket.gethostname()}_{os.getpid()}.tmp.npy")
+        X = np.lib.format.open_memmap(tmp, "w+", np.float32, (S, W, D))
+        for i in range(0, S, chunk):
+            c = choice[i:i + chunk]
+            X[i:i + chunk] = np.stack([np.asarray(x[i:i + chunk])[:, cols] for x, cols in zip(Xs, colss)])[c, np.arange(len(c))]
+        X.flush()
+        del X
+        tmp.rename(f)
+    X = np.load(f, mmap_mode="r")
+    if X.shape != (S, W, D):
+        raise ValueError(f"{f}: {X.shape} instead of {(S, W, D)}: delete it")
+    mask = np.stack(masks)[choice, np.arange(S)]
+    scale = None if scales[0] is None else np.stack(scales)[choice, np.arange(S)]
+    return X, mask, scale
 
 
 def link_energy(rec, tap_scale=None, chunk=8192, keep=None):

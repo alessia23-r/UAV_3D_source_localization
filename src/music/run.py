@@ -5,13 +5,14 @@ lines of the MAX_WP = 4 strongest waypoints (src/music/triangulate.py). Same rec
 rule and same split (src/common/split.py) as channel charting.
 
 Run from the repo root:
-    python -m src.music.run rural_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right] [--el-up]
+    python -m src.music.run rural_circle [--workers 16] [--nf 6] [--set test|val] [--n 50] [--waypoints half_right] [--el-up] [--p-tx 10]
 With --waypoints (src/common/waypoints.py) only those waypoints are used; if the run with every waypoint is already
 there its angles are reused and only the positions are computed again (seconds). With --el-up the elevation is searched
 also above the drone (-90 to +90 degrees instead of -90 to 0): with the planar array a direction and its mirror image
 in the array plane give the same steering vector, so the sign of the elevation is not observable and the peak may fall
-on either image; output with the suffix _elup (flights below some sources).
-Output: results/music/<scenario>[_F<nf>][_elup]_<set>[_<waypoints>].npz with
+on either image; output with the suffix _elup (flights below some sources). With --p-tx the received file of that
+transmit power (make_received.py --p-tx), output with the suffix _P<p>.
+Output: results/music/<scenario>[_F<nf>][_P<p>][_elup]_<set>[_<waypoints>].npz with
     ids (source indices), true (N, 3), est (N, 3, NaN if not localized), phi / theta (N, W) [deg]
 """
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.common.config import NOISE_FIGURE_DB
+from src.common.config import NOISE_FIGURE_DB, P_TX_DBM
 from src.common.split import split_sources
 from src.music.music import estimate_aoa
 from src.music.triangulate import localize
@@ -42,8 +43,8 @@ ROOT = Path(__file__).resolve().parents[2]
 G = {}
 
 
-def init(scenario, nf, which="all", el_up=False):
-    z = open_received(scenario, nf_db=nf)
+def init(scenario, nf, which="all", el_up=False, p_tx=P_TX_DBM):
+    z = open_received(scenario, p_tx_dbm=p_tx, nf_db=nf)
     sidx, widx = z["source_idx"].astype(int), z["waypoint_idx"].astype(int)
     S, W = sidx.max() + 1, widx.max() + 1
     row = -np.ones((S, W), int)
@@ -89,11 +90,13 @@ def main():
     ap.add_argument("--n", type=int, default=None, help="only the first n sources (quick test)")
     ap.add_argument("--waypoints", default="all", type=check)
     ap.add_argument("--el-up", action="store_true", help="search the elevation also above the drone")
+    ap.add_argument("--p-tx", type=float, default=P_TX_DBM, help="transmit power of the received file (make_received.py --p-tx)")
     a = ap.parse_args()
 
-    init(a.scenario, a.nf, a.waypoints, a.el_up)
+    init(a.scenario, a.nf, a.waypoints, a.el_up, a.p_tx)
     out = ROOT / "results" / "music"
-    tag = ("" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}") + ("_elup" if a.el_up else "")
+    tag = (("" if a.nf == NOISE_FIGURE_DB else f"_F{a.nf:g}") + ("" if a.p_tx == P_TX_DBM else f"_P{a.p_tx:g}")
+           + ("_elup" if a.el_up else ""))
     base = out / f"{a.scenario}{tag}_{a.set}{'_n' + str(a.n) if a.n else ''}.npz"
     f = base.with_name(base.stem + ("" if a.waypoints == "all" else f"_{a.waypoints}") + ".npz")
     if a.waypoints != "all" and base.exists():           # angles of the run with every waypoint, positions again
@@ -117,7 +120,7 @@ def main():
     est, phi, th = np.full((n, 3), np.nan), np.full((n, W), np.nan), np.full((n, W), np.nan)
     loc = {s: i for i, s in enumerate(ids)}
     t0 = time.time()
-    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf, a.waypoints, a.el_up)) as pool:
+    with Pool(a.workers, initializer=init, initargs=(a.scenario, a.nf, a.waypoints, a.el_up, a.p_tx)) as pool:
         for k, (s, ph, t, p) in enumerate(pool.imap_unordered(one, ids, chunksize=8), 1):
             i = loc[s]
             phi[i], th[i], est[i] = ph, t, p
