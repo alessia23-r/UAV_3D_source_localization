@@ -28,6 +28,7 @@ import argparse
 import contextlib
 import fcntl
 import gc
+import hashlib
 import json
 import os
 import subprocess
@@ -113,6 +114,18 @@ def measure(cfg, data, Z, net, info, cost, device):
     return met, dict(err, keep=data["keep"])
 
 
+RESUME_EVERY = 1800.0     # seconds between two saves of a running trial
+
+
+def resume_point(study_dir, params, log, on_load):
+    """Where a trial saves its training: one file per set of parameters, so the same trial put back in the queue after
+    a stop (time limit of a job, prepare) finds it and goes on from there instead of from step 0. The file goes away
+    when the trial ends."""
+    key = hashlib.sha1(json.dumps(params, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    on = lambda st: (log(f"  pruning reports kept from before the stop: {st['reports']}"), on_load(st))  # noqa: E731
+    return train.Resume(study_dir / "resume" / f"{key}.pt", RESUME_EVERY, {"reports": []}, on)
+
+
 def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
     """One trial: data from train.load, out the folder of the study. Returns the median 3D error [m]."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -130,6 +143,7 @@ def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
         if not np.isfinite(Z).all():
             raise optuna.TrialPruned("the training diverged")
         med = train.evaluate(Z, pos, split, mask, one_draw, device)[0]["median"]
+        res.state["reports"].append((share, med))
         trial.report(med, round(100 * share))
         if trial.should_prune():
             raise optuna.TrialPruned(f"median {med:.2f} m at {share:.0%}")
@@ -138,12 +152,17 @@ def objective(trial, tun, data, scenario, pipeline, head, out, device=None):
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
     log = train.Log(out / "log.txt")
+    res = resume_point(out.parent, trial.params, log, lambda st: [trial.report(m, round(100 * s)) for s, m in st["reports"]])
     full = False
     try:
         Z, net, info = train.fit(cfg, X, mask, pos, split, log, device, data["cols"], tun["checks"], on_check,
-                                 data["scale"])
+                                 data["scale"], resume=res)
     except torch.OutOfMemoryError:
         full = True
+    except optuna.TrialPruned:
+        res.remove()
+        raise
+    res.remove()                                                      # the trial is over: nothing to go on from
     if full:                                                          # outside the except: there the tensors are still alive
         gc.collect()
         trial.set_user_attr("oom", True)

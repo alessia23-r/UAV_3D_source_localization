@@ -5,14 +5,16 @@
 #SBATCH --gres=gpu:4
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=7-00:00:00
+#SBATCH --time=1-00:00:00
 #SBATCH --output=results/logs/slurm_%x_%A_%a.out
 # One study of the tuning on one node, a worker per GPU (src/charting/common/tuning.py), after slurm/receiver.sh:
 #     sbatch slurm/tuning.sh rural_lawn feat gru              one study
 #     sbatch --array=0-7 slurm/tuning.sh rural_lawn           the 8 studies of the scenario, one node each
 #     sbatch --array=0-7%3 slurm/tuning.sh rural_lawn         the same, at most 3 nodes together
 #     sbatch slurm/tuning.sh rural_lawn supervised            the supervised reference, on the chosen architecture (choice.py)
-# The same command again goes on after a stop.
+# The same command again goes on after a stop; a trial goes on from its last save (every 30 min).
+# 1 day and not 7: above 1 day CARA puts the job in the QOS intel_h100_long, at most 40 jobs for the whole cluster
+# (14 December: all 40 taken for 3.7 days); up to 1 day it is the QOS normal, with no limit. Use slurm/chain.sh.
 set -euo pipefail
 source slurm/env.sh
 SC=${1:?scenario}

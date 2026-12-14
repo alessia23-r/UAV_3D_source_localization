@@ -191,12 +191,53 @@ def chart(net, Xg, Mg, chunk=512):
         return torch.cat([net(Xg[i:i + chunk].float(), Mg[i:i + chunk])[0] for i in range(0, len(Xg), chunk)]).cpu().numpy()
 
 
+class Resume:
+    """Where fit saves the state of its training (net, optimiser, scheduler, step, random generators) every `every`
+    seconds, to go on from there after a stop (time limit of a job) with the same numbers as a training never stopped.
+    state: a dict of the caller saved with it (the tuning keeps its pruning reports there); on_load(state) is called
+    after a load. stop_at: only for the tests, fit stops by itself right after saving at that step."""
+
+    class Stop(Exception):
+        pass
+
+    def __init__(self, path, every=1800.0, state=None, on_load=None, stop_at=None):
+        self.path, self.every, self.on_load, self.stop_at = Path(path), every, on_load, stop_at
+        self.state = {} if state is None else state
+
+    def save(self, step, net, opt, sched, gens, info, train_s):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        torch.save(dict(step=step, net=net.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
+                        rng=torch.get_rng_state(), rng_cuda=torch.cuda.get_rng_state() if torch.cuda.is_available() else None,
+                        gens=[g.get_state() for g in gens], info=info, train_s=train_s, state=self.state), tmp)
+        os.replace(tmp, self.path)                                    # never half a file, even if the job ends here
+
+    def load(self, net, opt, sched, gens, device):
+        ck = torch.load(self.path, map_location=device, weights_only=False)
+        net.load_state_dict(ck["net"])
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        torch.set_rng_state(ck["rng"])
+        if ck["rng_cuda"] is not None and torch.cuda.is_available():
+            torch.cuda.set_rng_state(ck["rng_cuda"])
+        for g, s in zip(gens, ck["gens"]):
+            g.set_state(s)
+        self.state.update(ck["state"])
+        if self.on_load:
+            self.on_load(self.state)
+        return ck["step"], ck["info"], ck["train_s"]
+
+    def remove(self):
+        self.path.unlink(missing_ok=True)
+
+
 def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None,
-        scale=None):
+        scale=None, resume=None):
     """Core of a run, without files: returns the chart Z (supervised: the positions), the network and training info.
     mask (S, W) has only the kept waypoints, keep their columns in X (None: all), scale a factor per source (None: 1).
     After each share of the steps in checks (e.g. 0.5, 0.75) on_check(share, Z) gets the chart so far; it may raise to
-    stop the run (pruning). A check does not change the training, and its time is not counted in train_s."""
+    stop the run (pruning). A check does not change the training, and its time is not counted in train_s.
+    resume (Resume): the state is saved there regularly and, if it exists, the training goes on from it."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     tc, lc, mc = cfg["train"], cfg["loss"], cfg["model"]
     torch.manual_seed(tc["seed"])
@@ -224,9 +265,13 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
     check_at = {round(f * tc["steps"]): f for f in checks}
     log(f"{'supervised, ' if sup else ''}pipeline {cfg['pipeline']}, input {cfg['input']} D={D} W={W}, train {len(train)} ({trip.n} with input), "
         f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
-    t0 = time.time()
-    info = {}
-    for step in range(tc["steps"]):
+    info, start, done_s = {}, 0, 0.0
+    if resume is not None and resume.path.exists():
+        start, info, done_s = resume.load(net, opt, sched, [trip.g], device)
+        log(f"  resumed at step {start} ({done_s:.0f} s of training already done)")
+    t0 = time.time() - done_s
+    saved = time.time()
+    for step in range(start, tc["steps"]):
         net.train()
         if sup:
             idx = trip.sample(3 * tc["batch"])                        # as many sources as in a batch of triplets
@@ -262,6 +307,12 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
             with torch.random.fork_rng():                             # the calibration sets the seed: keep ours
                 on_check(check_at[step + 1], chart(net, Xg, Mg))
             t0 += time.time() - t1
+        if resume is not None and step + 1 < tc["steps"] and (time.time() - saved >= resume.every or
+                                                               resume.stop_at == step + 1):
+            resume.save(step + 1, net, opt, sched, [trip.g], info, time.time() - t0)
+            saved = time.time()
+            if resume.stop_at == step + 1:
+                raise Resume.Stop(step + 1)
     train_s = time.time() - t0
     return chart(net, Xg, Mg), net, dict(info, train_s=train_s, params=n_params(net))
 

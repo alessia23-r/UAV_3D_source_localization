@@ -1,6 +1,6 @@
 #!/bin/bash
-# The same job N times in a chain, each link after the end of the previous one (afterany: also after the time limit of
-# 7 days or an error), for work longer than one job: the holidays (CARA without login from 23 December 16:00 to
+# The same job N times in a chain, each link after the end of the previous one (afterany: also after the time limit
+# or an error), for work longer than one job: the holidays (CARA without login from 23 December 16:00 to
 # 4 January 10:00; jobs already submitted, waiting ones too, run as usual). The work must go on by itself when the
 # same command is launched again (tuning.sh, validation.sh): a link that finds it done ends at once.
 # Not --array with aftercorr: that dependency waits for a success, and a time limit is not one.
