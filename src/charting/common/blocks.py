@@ -19,6 +19,7 @@ Heads, across the W row summaries (one per waypoint, in the flight order):
 """
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
 
 SIZES = {
     "S": dict(nf=16, rh=128, ro=32, hh=256, h2=64, dm=128, tl=2, th=4, hg=64),
@@ -53,10 +54,23 @@ def n_params(net):
     return sum(p.numel() for p in net.parameters())
 
 
-def per_row(enc, x, mk):
-    """The same encoder on every usable row (mk > 0), zeros on the others: (b, W, d) -> (b, W, ro)."""
+ROW_CHUNK = 4096    # rows of one piece of per_row (memory of one piece: about 2 MB per row with nf 64)
+
+
+def per_row(enc, x, mk, chunk=None):
+    """The same encoder on every usable row (mk > 0), zeros on the others: (b, W, d) -> (b, W, ro).
+    With many rows (urbandlr: W = 190, batch 512 x 3, about 150000 rows) the activations of the convolutions do not fit
+    in the GPU, so the rows go in pieces of chunk rows. In the training every piece is checkpointed: only its output is
+    kept and the backward computes the piece again, so the memory is the one of a single piece and the numbers are the
+    same (the row encoders have no dropout and no batch norm); the cost is one more forward of the rows."""
     u = mk > 0
-    r = enc(x[u])
+    xu = x[u]
+    c = chunk or ROW_CHUNK
+    if len(xu) <= c:
+        r = enc(xu)
+    else:
+        grad = torch.is_grad_enabled() and any(q.requires_grad for q in enc.parameters())
+        r = torch.cat([checkpoint(enc, v, use_reentrant=False) if grad else enc(v) for v in xu.split(c)])
     out = r.new_zeros((*mk.shape, r.shape[-1]))
     out[u] = r
     return out
