@@ -213,7 +213,8 @@ class Resume:
         os.replace(tmp, self.path)                                    # never half a file, even if the job ends here
 
     def load(self, net, opt, sched, gens, device):
-        ck = torch.load(self.path, map_location=device, weights_only=False)
+        ck = torch.load(self.path, map_location="cpu", weights_only=False)     # generator states must stay on the CPU;
+                                                                      # load_state_dict copies the rest to the device
         net.load_state_dict(ck["net"])
         opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"])

@@ -9,27 +9,35 @@ from src.charting.common import tuning as TU
 from test_train_smoke import small
 
 
-@pytest.mark.parametrize("pipeline,D,head", [("csi", 2 * 16 * 8, "tf"), ("feat", 256 + 16 * 8, "gru")])
-def test_stop_and_go_on(tmp_path, pipeline, D, head):
+CASES = [("csi", 2 * 16 * 8, "tf", "cpu"), ("feat", 256 + 16 * 8, "gru", "cpu"),
+         pytest.param("feat", 256 + 16 * 8, "gru", "cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(),
+                                                                                    reason="needs a GPU"))]
+
+
+@pytest.mark.parametrize("pipeline,D,head,device", CASES)
+def test_stop_and_go_on(tmp_path, pipeline, D, head, device):
     cfg, X, mask, pos, split = small(pipeline, D, steps=40)
     cfg["model"]["head"] = head
     cfg["model"]["dims"] = {"drop": 0.2}                              # dropout: the random generators must go on too
     seen = []
-    Z0, net0, _ = T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device="cpu", checks=(0.25, 0.75),
+    Z0, net0, _ = T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device=device, checks=(0.25, 0.75),
                         on_check=lambda s, Z: seen.append(s))
     loaded = []
     res = T.Resume(tmp_path / "r.pt", every=1e9, state={"reports": []}, on_load=loaded.append, stop_at=17)
     with pytest.raises(T.Resume.Stop):
-        T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device="cpu", checks=(0.25, 0.75),
+        T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device=device, checks=(0.25, 0.75),
               on_check=lambda s, Z: res.state["reports"].append(s), resume=res)
     assert res.path.exists() and res.state["reports"] == [0.25]
     res2 = T.Resume(tmp_path / "r.pt", every=1e9, state={"reports": []}, on_load=loaded.append)
     late = []
-    Z1, net1, info = T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device="cpu", checks=(0.25, 0.75),
+    Z1, net1, info = T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device=device, checks=(0.25, 0.75),
                            on_check=lambda s, Z: late.append(s), resume=res2)
     assert loaded == [{"reports": [0.25]}] and late == [0.75]          # the check before the stop is not done again
-    assert np.array_equal(Z0, Z1)
-    assert all(torch.equal(a, b) for a, b in zip(net0.state_dict().values(), net1.state_dict().values()))
+    if device == "cpu":
+        assert np.array_equal(Z0, Z1)
+        assert all(torch.equal(a, b) for a, b in zip(net0.state_dict().values(), net1.state_dict().values()))
+    else:          # on the GPU two runs differ in the last digits anyway (atomic sums): here it must run and stay close
+        assert np.allclose(Z0, Z1, rtol=1e-2, atol=1e-2)
 
 
 def test_file_of_a_trial(tmp_path):
