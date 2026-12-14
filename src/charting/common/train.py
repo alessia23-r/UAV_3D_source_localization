@@ -27,6 +27,7 @@ import copy
 import importlib
 import json
 import os
+import warnings
 import time
 from pathlib import Path
 
@@ -122,11 +123,21 @@ class HostInputs:
     converted to float16 and moved to the device only when it is asked for, with the same operations, in the same order,
     as to_device. So a batch holds exactly the numbers of the same rows of the matrix that to_device would put on the
     device: the training does not change, only the memory it needs on the device (one batch instead of the whole matrix).
-    Indexing as with that matrix: a tensor or array of rows (repeated rows allowed) or a slice; len() is S."""
+    Indexing as with that matrix: a tensor or array of rows (repeated rows allowed) or a slice; len() is S.
+    Only the copy of the rows is done on the host, by torch with all its threads; the float32 rows then go to the device,
+    where the standardisation is done (same float32 operations, so the same numbers: tests/test_host_inputs.py). With
+    numpy on one core this took several seconds per batch on urbandlr (4.6 GB) and the GPU waited."""
 
     def __init__(self, X, mask, mu, sd, device, keep, scale=None):
-        self.X, self.mask, self.mu, self.sd, self.device = X, mask, mu, sd, device
-        self.keep, self.scale = np.asarray(keep), scale
+        self.X, self.device = X, device
+        with warnings.catch_warnings():                                    # a memory mapped file is read only: never written
+            warnings.simplefilter("ignore", UserWarning)
+            self.Xt = torch.from_numpy(np.asarray(X))
+        self.keep = torch.from_numpy(np.asarray(keep, np.int64))
+        self.mask = torch.from_numpy(np.asarray(mask, bool)).to(device)
+        self.mu = torch.from_numpy(np.asarray(mu, np.float32)).to(device)
+        self.sd = torch.from_numpy(np.asarray(sd, np.float32)).to(device)
+        self.scale = None if scale is None else torch.from_numpy(np.asarray(scale, np.float32)).to(device)
 
     def __len__(self):
         return self.X.shape[0]
@@ -135,12 +146,14 @@ class HostInputs:
         rows = np.arange(len(self))[idx] if isinstance(idx, slice) else \
             (idx.cpu().numpy() if torch.is_tensor(idx) else np.asarray(idx))
         u, inv = np.unique(rows, return_inverse=True)                  # sorted rows: faster on a memory mapped file
-        x = np.asarray(self.X[u], np.float32)[:, self.keep]
+        ut = torch.from_numpy(u.astype(np.int64))
+        x = self.Xt[ut[:, None], self.keep[None, :]].to(self.device, torch.float32)
+        ud = ut.to(self.device)
         if self.scale is not None:
-            x = x * self.scale[u, None, None]
+            x = x * self.scale[ud, None, None]
         x = (x - self.mu) / self.sd
-        x[~self.mask[u]] = 0
-        return torch.from_numpy(x.astype(np.float16)[inv.ravel()]).to(self.device)
+        x[~self.mask[ud]] = 0
+        return x.half()[torch.from_numpy(inv.ravel().astype(np.int64)).to(self.device)]
 
 
 HOST_SHARE = 0.4          # matrix larger than this share of the memory of the GPU: left on the host

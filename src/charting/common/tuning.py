@@ -255,6 +255,8 @@ def run_jobs(jobs, module):
         g = free.get()
         try:
             env = dict(os.environ, CUDA_VISIBLE_DEVICES=g) if g is not None else None
+            if env is not None:                                       # the cores shared among the processes (HostInputs)
+                env.setdefault("OMP_NUM_THREADS", str(max(1, len(os.sched_getaffinity(0)) // len(gpus))))
             with open(log, "w") as f:
                 bad = subprocess.call([sys.executable, "-m", module, *map(str, args)], cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
             print(f"{name}: " + (f"ERROR, see {log}" if bad else "done"), flush=True)
