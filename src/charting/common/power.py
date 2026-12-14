@@ -23,13 +23,20 @@ Ways to localize, in every condition:
     each network alone; ens_true: the network of the true power of the source; ens_est: the network of the power
     estimated at the receiver from the largest SNR among the usable waypoints of the source (the nearest power class:
     median of that SNR over the train sources of each power).
+Memory: every network (its training and all its evaluations) runs in a process of its own (--net), started by main
+one after the other, so whatever the GPU keeps from one network is given back when its process ends; inside it the
+memory is freed after every evaluation and written to the log (on the spark one process for everything grew to about
+100 GB in 14 hours).
 Output in results/power/<scenario>/<pipeline>_<head>/:
     config.json, train_<net>/ (model.pt, log.txt, info.json), eval_<net>_on_<cond>.npz (ids, e3d, e2d, ez per draw),
     classes.json (SNR medians per class), power_<cond>.npz (ids, true and estimated class), summary.csv
 Run the same command again: what is done is not done again.
 """
 import argparse
+import gc
 import json
+import subprocess
+import sys
 
 import numpy as np
 import pandas as pd
@@ -37,7 +44,7 @@ import torch
 
 from src.charting.common import train as T
 from src.charting.common.data import ROOT, load_received
-from src.charting.common.tuning import TUNING, config
+from src.charting.common.tuning import TUNING, config, memory
 from src.common.waypoints import select
 from src.metrics.metrics import STATS, loc_stats
 
@@ -106,10 +113,35 @@ def evaluate(out, scenario, cfg, net_name, net, mu, sd, cond, device):
     Z = T.chart(net, Xg, torch.from_numpy(d["mask"]).float().to(device))
     _, err = T.evaluate(Z, d["pos"], d["split"], d["mask"], cfg, device)
     np.savez(f, **err)
-    del Xg
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    del Xg, Z, d
+    free(device)
     return err
+
+
+def free(device):
+    gc.collect()
+    if str(device).startswith("cuda"):
+        torch.cuda.empty_cache()
+
+
+def conds_of(n):
+    return CONDS + (EXTRA if n == "P20" else ())
+
+
+def done(out, n):
+    return all((out / f"eval_{n}_on_{c}.npz").exists() for c in conds_of(n))
+
+
+def run_net(out, scenario, cfg, n, device):
+    """Training (if not saved) and every evaluation of one network."""
+    net, mu, sd = trained(out, scenario, cfg, n, device)
+    free(device)
+    print(f"{n} trained: {memory()}", flush=True)
+    for c in conds_of(n):
+        err = evaluate(out, scenario, cfg, n, net, mu, sd, c, device)
+        print(f"{n} on {c}: median {stats(err['e3d'])['median']:.2f} m; {memory()}", flush=True)
+    del net
+    free(device)
 
 
 def stats(e3d):
@@ -118,13 +150,20 @@ def stats(e3d):
     return {k: float(np.mean([s[k] for s in st])) for k in STATS}
 
 
-def main(scenario, pipeline, head, steps=None, device=None):
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+def setup(scenario, pipeline, head, steps):
     cfg = config(json.loads(TUNING.read_text()), scenario, pipeline, head, {})
     if steps:
         cfg["train"]["steps"] = steps
     out = ROOT / "results" / "power" / scenario / f"{pipeline}_{head}"
     out.mkdir(parents=True, exist_ok=True)
+    return cfg, out
+
+
+def main(scenario, pipeline, head, steps=None, device=None, separate=True):
+    """separate: every network in a process of its own (the memory of the GPU is given back after each one); False
+    runs them in this process (tests)."""
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    cfg, out = setup(scenario, pipeline, head, steps)
     f = out / "config.json"
     rules = dict(cfg, powers=POWERS, nets=NETS, conds=CONDS, sweep=SWEEP, seed_train=SEED_TRAIN, seed_test=SEED_TEST)
     if f.exists() and json.loads(f.read_text()) != json.loads(json.dumps(rules)):
@@ -140,13 +179,17 @@ def main(scenario, pipeline, head, steps=None, device=None):
     print("median of the largest SNR of the train sources: " + ", ".join(f"{p:g} dBm {m:.1f} dB" for p, m in zip(POWERS, med)),
           flush=True)
 
-    E = {}
     for n in NETS:
-        net, mu, sd = trained(out, scenario, cfg, n, device)
-        for c in CONDS + (EXTRA if n == "P20" else ()):
-            E[(n, c)] = evaluate(out, scenario, cfg, n, net, mu, sd, c, device)
-            print(f"{n} on {c}: median {stats(E[(n, c)]['e3d'])['median']:.2f} m", flush=True)
-        del net
+        if done(out, n):
+            print(f"{n}: done", flush=True)
+            continue
+        if separate:
+            cmd = [sys.executable, "-m", "src.charting.common.power", "--scenario", scenario, "--pipeline", pipeline,
+                   "--head", head, "--net", n] + (["--steps", str(steps)] if steps else [])
+            subprocess.run(cmd, check=True)
+        else:
+            run_net(out, scenario, cfg, n, device)
+    E = {(n, c): dict(np.load(out / f"eval_{n}_on_{c}.npz")) for n in NETS for c in conds_of(n)}
     rows = []
     for c in CONDS:
         snr, true = max_snr(scenario, keep, c, SEED_TEST, S)
@@ -178,5 +221,11 @@ if __name__ == "__main__":
     ap.add_argument("--pipeline", default="feat", choices=T.PIPELINES)
     ap.add_argument("--head", default="gru")
     ap.add_argument("--steps", type=int, default=None, help="training steps (default: the config, 8000)")
+    ap.add_argument("--net", choices=NETS, default=None, help="only this network, in this process (started by main)")
     a = ap.parse_args()
-    main(a.scenario, a.pipeline, a.head, a.steps)
+    if a.net:
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        cfg, out = setup(a.scenario, a.pipeline, a.head, a.steps)
+        run_net(out, a.scenario, cfg, a.net, dev)
+    else:
+        main(a.scenario, a.pipeline, a.head, a.steps)

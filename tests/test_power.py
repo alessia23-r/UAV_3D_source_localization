@@ -66,7 +66,7 @@ def test_study(tmp_path, monkeypatch):
     monkeypatch.setattr(PW, "config", lambda *a: json.loads(json.dumps(cfg)))
     monkeypatch.setattr(PW, "ROOT", tmp_path)
     monkeypatch.setattr(PW, "select", lambda q, wp, sc: np.arange(len(q)))
-    PW.main("x", "feat", "gru", device="cpu")
+    PW.main("x", "feat", "gru", device="cpu", separate=False)
     out = tmp_path / "results" / "power" / "x" / "feat_gru"
     t = pd.read_csv(out / "summary.csv")
     n = len(PW.CONDS) * (len(PW.NETS) + 2) + len(PW.EXTRA)                # the sweep: P20 only
@@ -81,5 +81,25 @@ def test_study(tmp_path, monkeypatch):
     acc = t[t.way == "ens_est"].set_index("condition")["class_accuracy"]
     assert (acc > 0.9).all()                                           # the SNR classes are far apart here
     before = {f.name: f.stat().st_mtime for f in out.glob("eval_P*")}
-    PW.main("x", "feat", "gru", device="cpu")
+    PW.main("x", "feat", "gru", device="cpu", separate=False)
     assert before == {f.name: f.stat().st_mtime for f in out.glob("eval_P*")}
+
+
+def test_one_process_per_network(tmp_path, monkeypatch):
+    """main starts a process for every network that is not done (--net), and only for those."""
+    test_study(tmp_path, monkeypatch)                                   # everything done once, in this process
+    out = tmp_path / "results" / "power" / "x" / "feat_gru"
+    for f in out.glob("eval_mix_on_*.npz"):
+        f.unlink()
+    calls = []
+
+    def fake_run(cmd, check):
+        calls.append(cmd)
+        net = cmd[cmd.index("--net") + 1]
+        cfg, o = PW.setup("x", "feat", "gru", None)
+        PW.run_net(o, "x", cfg, net, "cpu")
+
+    monkeypatch.setattr(PW.subprocess, "run", fake_run)
+    PW.main("x", "feat", "gru", device="cpu")
+    assert len(calls) == 1 and calls[0][-2:] == ["--net", "mix"] and calls[0][1:3] == ["-m", "src.charting.common.power"]
+    assert all((out / f"eval_mix_on_{c}.npz").exists() for c in PW.CONDS)
