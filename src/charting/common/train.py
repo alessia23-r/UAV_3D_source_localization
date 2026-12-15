@@ -233,12 +233,13 @@ class Resume:
 
 
 def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), on_check=None,
-        scale=None, resume=None):
+        scale=None, resume=None, on_step=None):
     """Core of a run, without files: returns the chart Z (supervised: the positions), the network and training info.
     mask (S, W) has only the kept waypoints, keep their columns in X (None: all), scale a factor per source (None: 1).
     After each share of the steps in checks (e.g. 0.5, 0.75) on_check(share, Z) gets the chart so far; it may raise to
     stop the run (pruning). A check does not change the training, and its time is not counted in train_s.
-    resume (Resume): the state is saved there regularly and, if it exists, the training goes on from it."""
+    resume (Resume): the state is saved there regularly and, if it exists, the training goes on from it.
+    on_step(step, net) is called after every optimiser step (the profiler of complexity.py); it does not change the training."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     tc, lc, mc = cfg["train"], cfg["loss"], cfg["model"]
     torch.manual_seed(tc["seed"])
@@ -300,6 +301,8 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
         loss.backward()
         opt.step()
         sched.step()
+        if on_step is not None:
+            on_step(step, net)
         if step % 1000 == 0 or step == tc["steps"] - 1:
             log(f"  step {step:6d}  loss {loss.item():.4f}  " + "  ".join(f"{k} {v:.4f}" for k, v in parts.items())
                 + (f"  active {info['active_end']:.3f}" if info else "") + f"  [{time.time() - t0:.0f} s]")

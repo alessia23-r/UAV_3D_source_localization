@@ -6,8 +6,15 @@ Complexity of a network, for the study on the number of parameters:
     infer_ms    time to place one source in the chart, alone, every waypoint usable
 One multiplication and one addition are 2 FLOP. Counted: convolutions, linear layers, GRU, LSTM and attention;
 activations, normalisations and biases are left out, they are a small part.
+
+profile() runs the PyTorch profiler on a few training steps and on the placement of one source, to see where the time
+and the memory go: in the encoder of the waypoints (rows), in the head, in the backward pass, and whether the GPU waits.
+Outputs in <out>/: tb/ (traces for TensorBoard, also readable in ui.perfetto.dev), train.txt and infer.txt (the 30
+heaviest operations), summary.json (times per step and per part of the network, peak memory).
 """
+import json
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -74,3 +81,102 @@ def inference_ms(net, D, W, device, n=50, warm=10):
             net(x, mk)[0].cpu()                                       # the copy waits for the GPU
             t.append(time.perf_counter() - t0)
     return 1000 * float(np.median(t[warm:]))
+
+
+PROFILE_STEPS = dict(wait=2, warmup=2, active=4)     # training steps: skipped (set up), warm up, recorded
+PROFILE_INFER = dict(wait=5, warmup=5, active=20)    # the same for the placement of one source
+
+
+class Parts:
+    """Marks the forward pass of each part of the network (its direct submodules: rows, head, fusion...) in the profile,
+    as part:<name>. The backward pass is not split by part: it is in the totals of the step."""
+
+    def __init__(self, net):
+        self.open, self.hooks = {}, []
+        for name, m in net.named_children():
+            if any(True for _ in m.parameters()):
+                self.hooks.append(m.register_forward_pre_hook(lambda m, x, name=name: self.enter(name)))
+                self.hooks.append(m.register_forward_hook(lambda m, x, y, name=name: self.exit(name)))
+
+    def enter(self, name):
+        self.open[name] = torch.profiler.record_function(f"part:{name}")
+        self.open[name].__enter__()
+
+    def exit(self, name):
+        self.open.pop(name).__exit__(None, None, None)
+
+    def remove(self):
+        for h in self.hooks:
+            h.remove()
+
+
+def _summary(prof, active):
+    """ms per step: wall time of a step on the CPU side, GPU busy time, and forward time of every part."""
+    ev = prof.key_averages()
+    steps = [e for e in ev if e.key.startswith("ProfilerStep")]
+    step_ms = sum(e.cpu_time_total for e in steps) / 1000 / max(active, 1)
+    gpu_ms = sum(e.self_device_time_total for e in ev) / 1000 / max(active, 1)
+    parts = {e.key[5:]: dict(cpu_ms=e.cpu_time_total / 1000 / max(active, 1), gpu_ms=e.device_time_total / 1000 / max(active, 1))
+             for e in ev if e.key.startswith("part:")}
+    return dict(step_ms=step_ms, gpu_busy_ms=gpu_ms, gpu_busy=gpu_ms / step_ms if step_ms > 0 and gpu_ms > 0 else float("nan"),
+                parts=parts)
+
+
+def _table(prof, device):
+    return prof.key_averages().table(sort_by="self_device_time_total" if device == "cuda" else "self_cpu_time_total",
+                                     row_limit=30)
+
+
+def profile(cfg, data, out, device=None):
+    """Profile of the network of cfg (data from train.load): PROFILE_STEPS training steps, then the placement of one
+    source with every waypoint usable. The weights do not matter for the times, so the network is the one of these
+    steps. Returns the summary, also written to <out>/summary.json."""
+    from torch.profiler import ProfilerActivity, schedule, tensorboard_trace_handler
+
+    from src.charting.common import train
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    acts = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if device == "cuda" else [])
+    opts = dict(activities=acts, record_shapes=True, profile_memory=True)
+    cfg = train.merge(cfg, {"train": {"steps": sum(PROFILE_STEPS.values()) + 1}})
+    log = train.Log(out / "log.txt")
+    parts = []
+
+    def on_step(step, net):
+        if not parts:                                                 # first step: the network exists now
+            parts.append(Parts(net))
+        prof.step()
+
+    if device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    with torch.profiler.profile(**opts, schedule=schedule(**PROFILE_STEPS, repeat=1),
+                                on_trace_ready=tensorboard_trace_handler(str(out / "tb"), worker_name="train")) as prof:
+        _, net, _ = train.fit(cfg, data["X"], data["mask"], data["pos"], data["split"], log, device, data["cols"],
+                              scale=data["scale"], on_step=on_step)
+    mem_train = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
+    (out / "train.txt").write_text(_table(prof, device))
+    res = dict(train=dict(_summary(prof, PROFILE_STEPS["active"]), batch=cfg["train"]["batch"], mem_gb=mem_train))
+
+    W, D = data["mask"].shape[1], data["X"].shape[2]
+    x, mk = torch.randn(1, W, D, device=device), torch.ones(1, W, device=device)
+    net.eval()
+    if device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    with torch.no_grad(), torch.profiler.profile(**opts, schedule=schedule(**PROFILE_INFER, repeat=1),
+                                                 on_trace_ready=tensorboard_trace_handler(str(out / "tb"), worker_name="infer")) as prof:
+        for _ in range(sum(PROFILE_INFER.values()) + 1):
+            net(x, mk)[0].cpu()                                       # the copy waits for the GPU
+            prof.step()
+    (out / "infer.txt").write_text(_table(prof, device))
+    res["infer"] = dict(_summary(prof, PROFILE_INFER["active"]),
+                        mem_gb=torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan"))
+    for p in parts:
+        p.remove()
+    res.update(device=device, W=W, D=D)
+    (out / "summary.json").write_text(json.dumps(res, indent=2))
+    t, i = res["train"], res["infer"]
+    log(f"profile: training step {t['step_ms']:.1f} ms (GPU busy {t['gpu_busy_ms']:.1f} ms), one source {i['step_ms']:.2f} ms; "
+        "forward per part (ms per step): " + ", ".join(f"{k} {v['gpu_ms' if device == 'cuda' else 'cpu_ms']:.2f}"
+                                                       for k, v in t["parts"].items()))
+    return res

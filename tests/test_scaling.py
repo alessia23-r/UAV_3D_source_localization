@@ -6,7 +6,7 @@ import pytest
 
 from src.charting.common import scaling as S
 from src.charting.common import tuning as T
-from src.charting.common.complexity import network_cost
+from src.charting.common.complexity import network_cost, profile
 from tests.test_train_smoke import PIPES
 from tests.test_trial import setup
 
@@ -38,3 +38,15 @@ def test_one_size(tmp_path):
     m = S.one_size(cfg, data, tmp_path / "size_0.25", "cpu")
     z = json.loads((tmp_path / "size_0.25" / "metrics.json").read_text())
     assert z["median"] == m["median"] and z["params"] > 0 and (tmp_path / "size_0.25" / "errors.npz").exists()
+    assert not (tmp_path / "size_0.25" / "resume.pt").exists()                 # the save goes away at the end
+
+
+@pytest.mark.parametrize("pipeline,D", PIPES)
+def test_profile(tmp_path, pipeline, D):
+    tun, data = setup(pipeline, D)
+    p = T.sobol(T.space(tun, "gru"), 1)[0]
+    s = profile(T.config(tun, "rural_lawn", pipeline, "gru", p), data, tmp_path / "profile", "cpu")
+    assert json.loads((tmp_path / "profile" / "summary.json").read_text())["train"]["step_ms"] == s["train"]["step_ms"]
+    for k in ("train", "infer"):
+        assert s[k]["step_ms"] > 0 and "head" in "".join(s[k]["parts"]) and (tmp_path / "profile" / f"{k}.txt").exists()
+    assert len(list((tmp_path / "profile" / "tb").glob("*.pt.trace.json"))) == 2
