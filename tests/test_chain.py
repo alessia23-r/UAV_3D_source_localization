@@ -37,3 +37,11 @@ def test_all(tmp_path):
     assert all("--dependency" not in a for a in firsts) and len(set(firsts)) == 24
     for (i, a), (_, b) in zip(c[0::2], c[1::2]):
         assert b == a.replace("--parsable", f"--parsable --dependency=afterany:{i}")
+
+
+def test_after(tmp_path, monkeypatch):
+    """CHAIN_AFTER: the first link waits for that job, the others for the previous link as usual."""
+    monkeypatch.setenv("CHAIN_AFTER", "777")
+    c = run(tmp_path, "2", "slurm/validation.sh", "plain_lawn", "feat", "gru")
+    assert [a for _, a in c] == ["--parsable --dependency=afterany:777 slurm/validation.sh plain_lawn feat gru",
+                                 "--parsable --dependency=afterany:100 slurm/validation.sh plain_lawn feat gru"]

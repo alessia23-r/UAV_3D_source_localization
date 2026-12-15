@@ -8,6 +8,9 @@
 #     bash slurm/chain.sh 3 slurm/tuning.sh rural_lawn feat gru       one study, 3 links
 #     bash slurm/chain.sh 3 slurm/tuning.sh all                       the 24 studies of experiments/tuning.json
 #     bash slurm/chain.sh 2 slurm/validation.sh all                   the same for the validation
+# CHAIN_AFTER=<job id>: the first link waits for that job too (afterany), e.g. the validation of a study after the last
+# link of its tuning:
+#     CHAIN_AFTER=800676 bash slurm/chain.sh 3 slurm/validation.sh plain_lawn feat gru
 # The job ids go to results/logs/chain_<date>.txt (scancel them all: scancel $(cut -d' ' -f1 that file)).
 set -euo pipefail
 N=${1:?number of links}; shift
@@ -17,7 +20,7 @@ mkdir -p results/logs
 LIST=${CHAIN_LIST:-results/logs/chain_$(date +%Y%m%d_%H%M%S).txt}
 
 chain() {
-  local prev="" id i
+  local prev="${CHAIN_AFTER:-}" id i
   for i in $(seq 1 "$N"); do
     id=$(sbatch --parsable ${prev:+--dependency=afterany:$prev} "$SCRIPT" "$@")
     id=${id%%;*}

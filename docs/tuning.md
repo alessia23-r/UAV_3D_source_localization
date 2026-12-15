@@ -15,6 +15,10 @@ starting when the previous ends:
     bash slurm/chain.sh 3 slurm/validation.sh plain_lawn feat gru  one model
 
 The job ids go to `results/logs/chain_<date>.txt`. A link that finds its work done ends at once.
+With `CHAIN_AFTER=<job id>` the first link waits for that job too: the validation of a study can wait in the queue
+after the last link of its tuning, and it starts only if the study is complete (`tuning.py --done`):
+
+    CHAIN_AFTER=<last tuning link> bash slurm/chain.sh 3 slurm/validation.sh urbandlr_lawn feat gru
 
 ## 1. Tuning
 

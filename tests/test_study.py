@@ -92,3 +92,16 @@ def test_out_of_memory(tmp_path, monkeypatch):
     T.work(tmp_path, tun, data, "rural_lawn", "csi", "gru", device="cpu")
     t = T.open_study(tmp_path, tun).trials
     assert [x.state for x in t] == [S.PRUNED] * 2 and all(x.user_attrs["oom"] and x.user_attrs["params"] > 0 for x in t)
+
+
+def test_done(tmp_path, monkeypatch):
+    """done: all the trials completed or pruned and none running (what validation.sh waits for)."""
+    monkeypatch.setattr(T, "objective", fake)
+    tun = rules(trials=6)
+    assert not T.done(tmp_path, tun)                                  # no study yet
+    study = T.prepare(tmp_path, tun, "rural_lawn", "gru")
+    T.next_trial(study, tun, T.space(tun, "gru"), tmp_path / "ask.lock")       # a trial left running by a stopped job
+    assert not T.done(tmp_path, tun)
+    T.prepare(tmp_path, tun, "rural_lawn", "gru")
+    run(tmp_path, tun)
+    assert T.done(tmp_path, tun) and not T.done(tmp_path, dict(tun, trials=7))

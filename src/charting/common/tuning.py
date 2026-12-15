@@ -216,6 +216,16 @@ def prepare(out, tun, scenario, head):
     return study
 
 
+def done(out, tun):
+    """True when the study in out has all its trials (completed or pruned) and none is running: what the cross validation
+    needs before it takes the best trial."""
+    if not (out / "study.log").exists():
+        return False
+    study = open_study(out, tun)
+    n = len(study.get_trials(deepcopy=False, states=(STATE.COMPLETE, STATE.PRUNED)))
+    return n >= tun["trials"] and not study.get_trials(deepcopy=False, states=(STATE.RUNNING,))
+
+
 def next_trial(study, tun, sp, lock):
     """The next trial with its hyperparameters, None when the study has all its trials."""
     with locked(lock):                                                # otherwise two workers could both take the last one
@@ -307,6 +317,7 @@ def main():
     ap.add_argument("--rules", type=Path, default=TUNING, help="another file like experiments/tuning.json")
     ap.add_argument("--out", type=Path, default=None, help="default: results/optuna, or results/supervised")
     ap.add_argument("--worker", type=int, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--done", action="store_true", help="only say if the study is complete (exit code 0) or not (1)")
     a = ap.parse_args()
     tun = load(a.rules)
     if a.scenario not in tun["waypoints"]:
@@ -323,6 +334,10 @@ def main():
     if not (a.pipeline and a.head):
         ap.error("--pipeline and --head are needed")
     out = (a.out or (supervised.OUT if a.supervised else OUT)) / a.scenario / f"{a.pipeline}_{a.head}"
+    if a.done:
+        ok = done(out, tun)
+        print(f"{out}: " + ("complete" if ok else f"not complete yet (fewer than {tun['trials']} trials, or some running)"), flush=True)
+        raise SystemExit(0 if ok else 1)
     cfg = config(tun, a.scenario, a.pipeline, a.head, {})
     if a.worker is not None:
         work(out, tun, train.load(a.scenario, cfg), a.scenario, a.pipeline, a.head, a.worker, a.workers)
