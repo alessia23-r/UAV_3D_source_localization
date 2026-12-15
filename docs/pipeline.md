@@ -63,7 +63,8 @@ when its interval does not contain 0.
 
 `slurm/receiver.sh <scenario>` does steps 3 to 5 in a row and, if the scenario is in `experiments/tuning.json`, writes
 the input files of the tuning. It works the same with `bash` on the spark and with `sbatch` on CARA, and skips what
-is already done.
+is already done; MUSIC4 needs Sionna, which cannot be imported on the processor nodes of CARA, so that step runs on the
+spark ([music.md](music.md)).
 
 ## Notebooks
 

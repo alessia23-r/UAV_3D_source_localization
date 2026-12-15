@@ -9,7 +9,7 @@ these files explain the reasons and the details behind it.
 | [scenarios.md](scenarios.md) | The three scenes, the sources, the flights at 20 m and 100 m and their subsets |
 | [music.md](music.md) | MUSIC4, the baseline: directions at every waypoint, then one 3D point |
 | [charting.md](charting.md) | Channel charting: the two inputs, the networks, the triplets, the calibration |
-| [tuning.md](tuning.md) | Hyperparameter tuning, cross validation, the choice of one architecture, the final models |
+| [tuning.md](tuning.md) | Tuning, cross validation, every model on every flight, complexity and profiler, the choice, the final models, kNN and the centroid |
 | [power.md](power.md) | The side study on sources that transmit at another power |
 | [cara.md](cara.md) | Running on the CARA cluster, and the memory problems we met on the way |
 | [tests.md](tests.md) | What every test file checks |

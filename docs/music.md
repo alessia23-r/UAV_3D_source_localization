@@ -40,6 +40,15 @@ localized sources next to the errors of the localized ones.
 Output `results/music/<scenario>[_P<p>]_<set>[_<waypoints>].npz`: source ids, true and estimated positions, and the
 direction found at every waypoint (`phi`, `theta`, NaN where the link is not usable).
 
+The steering vectors come from Sionna, which needs the LLVM library on a machine without the CUDA backend. On CARA the
+processor nodes do not have it (the `llvm` module there needs a newer C++ library than the system one), so MUSIC4 runs
+on the spark and its files are copied to CARA:
+
+    for w in thin1 thin2 thin3; do for s in val test; do python -m src.music.run plain_lawn --set $s --waypoints $w --workers 16; done; done
+    rsync -aP results/music/*thin* radi_al@cara.dlr.de:project/UAV_3D_source_localization/results/music/
+
+Section 7 of notebook `03_music` uses the steering vectors too, so that notebook is run on the spark.
+
 ## What we learned
 
 Notebook 03 has the numbers. A few things that shape how to read them:

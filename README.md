@@ -67,15 +67,19 @@ notebook is written by its generator in `notebooks/make/`.
 ## Cluster
 On CARA (SLURM) the long jobs are in `slurm/`, to launch from the repo root; the same command again goes on after a stop:
     sbatch --array=0-4 slurm/raytracing.sh rural_lawn      # 5 nodes with 4 GPUs
-    sbatch slurm/receiver.sh rural_lawn                    # links, receiver, MUSIC4, inputs of the tuning
-    sbatch --array=0-7 slurm/tuning.sh rural_lawn          # the 8 studies (csi and feat, 4 heads), one node each
-    sbatch --array=0-7 slurm/validation.sh rural_lawn      # best trial of each study: calibration network, cross validation
-    sbatch --array=0-7 slurm/complexity.sh rural_lawn      # the same networks 4 times and 2 times smaller, and 2 times larger
+    sbatch slurm/receiver.sh rural_lawn                    # links, receiver, MUSIC4, inputs of the tuning (MUSIC4 on the spark: docs/music.md)
+    bash slurm/chain.sh 10 slurm/tuning.sh all             # the 24 studies (csi and feat, 4 heads, 3 scenes), jobs of 1 day in chains
+    bash slurm/chain.sh 3 slurm/validation.sh rural_lawn feat gru  # best trial of a study: calibration network, cross validation
+    bash slurm/chain.sh 3 slurm/final.sh rural --all-models --val  # every model on every flight and on the ablation, val sources
+    bash slurm/chain.sh 3 slurm/complexity.sh rural_lawn   # the same networks at other widths, and their profile
     python -m src.charting.common.choice                   # proposes one architecture for all the scenes (cross validation, all the metrics)
     python -m src.charting.common.choice --approve feat_gru        # approves it (or another one)
     sbatch slurm/tuning.sh rural_lawn supervised           # supervised reference on that architecture (true positions, no triplets)
     sbatch slurm/validation.sh rural_lawn supervised       # its cross validation
-    sbatch slurm/final.sh rural --all-models --supervised  # final models, every trajectory, test sources
+    bash slurm/chain.sh 3 slurm/final.sh rural --all-models        # every model on every flight, test sources (can run before the choice)
+    bash slurm/chain.sh 3 slurm/final.sh rural --supervised        # the supervised reference on every flight, after the choice
+    sbatch slurm/knn.sh rural                              # kNN (k = 5) and centroid, val sources; --test after the final models
+Details in docs/ (docs/tuning.md for the order of the steps, docs/cara.md for the cluster).
 
 ## Setup
     python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt

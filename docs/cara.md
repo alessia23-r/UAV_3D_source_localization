@@ -9,24 +9,36 @@ on the spark, `sbatch slurm/<script>.sh` on CARA, from the root of the repositor
 | Script | Does | Resources |
 |---|---|---|
 | `raytracing.sh <scenario>` | ray tracing, one block of sources per GPU (`--array=0-4`: 5 nodes) | 4 GPUs per node |
-| `receiver.sh <scenario>` | collect, receiver, MUSIC4 on every subset, input files of the tuning | processors only |
-| `tuning.sh <scenario>` | the 8 studies (`--array=0-7`), one node each | 4 GPUs per node |
-| `validation.sh <scenario>` | calibration network and cross validation of the best trials | GPUs |
-| `complexity.sh <scenario>` | the same networks at other widths | GPUs |
-| `final.sh <scene>` | final models on every flight, test sources | GPUs |
-| `power.sh <scenario>` | the study of [power.md](power.md) | 1 GPU |
+| `receiver.sh <scenario>` | collect, receiver, MUSIC4 on every subset, input files of the tuning; MUSIC4 needs Sionna, so on the spark ([music.md](music.md)) | processors only |
+| `tuning.sh <scenario>` | the 8 studies (`--array=0-7`), one node each | 4 GPUs per node, 1 day |
+| `validation.sh <scenario>` | calibration network and cross validation of the best trials | 4 GPUs, 1 day |
+| `final.sh <scene> --all-models --val` | every model on every flight, val sources (before the choice) | 4 GPUs, 1 day |
+| `complexity.sh <scenario>` | the same networks at other widths, and the profile of the best ones | 4 GPUs, 1 day |
+| `final.sh <scene> --all-models` | every model on every flight, test sources | 4 GPUs, 1 day |
+| `knn.sh <scene>` | kNN and centroid on every flight, val sources (`--test` after the final models) | 1 GPU, 1 day |
+| `power.sh <scenario>` | the study of [power.md](power.md) | 1 GPU, 1 day |
+| `chain.sh <n> <script> ...` | the same job n times, each link after the previous one | |
 
-Every script skips what is already done, so the same command after a stop goes on. A job lasts at most 7 days; a study
-that is not over is sent again with the same command and keeps its finished trials.
+Every script skips what is already done, so the same command after a stop goes on, and a training goes on from its
+last save. Jobs last at most one day: above one day CARA puts them in the QOS `intel_h100_long`, 40 jobs for the whole
+cluster and often full, while up to one day the QOS `normal` has no limit. Longer work goes in a chain
+([tuning.md](tuning.md)). The nodes with H100 want at least one GPU per job.
 
 Useful commands: `squeue --me`, `scancel <job>`, `tail -f results/logs/<file>`, and
-`sbatch --dependency=afterok:<job> ...` to start a job when another one ends.
+`sbatch --dependency=afterok:<job> ...` to start a job when another one ends. Counts of the jobs by state:
+`squeue -u $USER -h -o "%T %r %j" | sort | uniq -c`.
+
+Commands on a node (`srun`) always with `-n 1`: without it srun started one copy of the program per task. Long ones go
+inside tmux. Notebooks run on an interactive node, one at a time (the interactive QOS allows one job of one hour):
+
+    srun -n 1 -p intel-h100 --gres=gpu:1 --cpus-per-task=8 -t 01:00:00 bash -c "source slurm/env.sh && jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/04_tuning.ipynb"
 
 ## Partitions
 
-`intel-h100`: 30 nodes with 4 H100 of 80 GB each. `rome-a100`: 10 nodes with 4 A100. The partition with processors only,
-used by `receiver.sh`, is still to be checked (`rome` in the script). CARA is closed from 23 December at 16:00 to
-4 January at 10:00; jobs sent before keep running.
+`intel-h100`: 30 nodes with 4 H100 of 80 GB each. `rome-a100`: 10 nodes with 4 A100. `rome`: processors only, used by
+`receiver.sh`. Sionna cannot be imported there nor on the login node (no LLVM library), which stops MUSIC4: it runs on
+the spark ([music.md](music.md)). CARA is closed from 23 December at 16:00 to 4 January at 10:00; jobs sent before keep
+running, so everything that must run over the holidays goes in the queue before.
 
 ## Memory: what we learned
 

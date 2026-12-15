@@ -54,8 +54,27 @@ by MUSIC4 or by the network (`src/common/waypoints.py`). The same subset name me
 | `around6` | a ring around building 6, the tall one (the low buildings near it may be flown over) | urbandlr |
 | `perimeter` | the waypoints of `lawn20x20` along the border of the flown area | urbandlr |
 | `first<k>` | the first k waypoints of `lawn20x20` (ablation on the length of the flight) | all |
+| `thin<k>` | the nodes of the 20 m grid halved k times, nested and spread evenly (ablation on the number of waypoints) | all, at 20 m |
 
-The routes are defined in `configs/scenarios.json` (`subsets`) and saved as indices in the layout.
+The routes are defined in `configs/scenarios.json` (`subsets`) and saved as indices in the layout. `lawn<L>x<S>`,
+`first<k>` and `thin<k>` are computed from the waypoints, not saved.
+
+## Ablation on the number of waypoints
+
+`thin<k>` keeps the nodes of the 20 m grid of `lawn20x20` halved k times: `thin1` a checkerboard of the grid, `thin2`
+every other node along both axes, `thin3` a checkerboard of those, and so on, each level inside the one before, in the
+order of `lawn20x20`; the detours around buildings are left out. The levels go on while they keep more than 4 waypoints
+(`thin_levels`) and the ablation ends on `corners`. Halving along the flight instead (one waypoint every 2) would leave
+the last levels all on one side of the area.
+
+| Scene | `lawn20x20` | `thin1` | `thin2` | `thin3` | `thin4` | `thin5` | `corners` |
+|---|---|---|---|---|---|---|---|
+| `plain` | 36 | 18 | 9 (= `lawn40x40`) | 5 | | | 4 |
+| `rural` | 60 | 30 | 15 (= `lawn40x40`) | 8 | 6 | | 4 |
+| `urbandlr` | 190 | 93 | 48 | 25 | 14 | 6 | 4 |
+
+MUSIC4 runs on every level (`receiver.sh`, notebook `03_music` section 9) and so does every network on the validation
+sources before the choice ([tuning.md](tuning.md)).
 
 `lawn100` has the same named subsets on the same points (`node_subsets` in `src/scene/layout.py`). A waypoint of a subset
 at 20 m that is a detour has no node at 100 m and is dropped: only `around6` of `urbandlr` loses one (13 at 20 m, 12 at
