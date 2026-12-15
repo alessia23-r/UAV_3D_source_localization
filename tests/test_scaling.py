@@ -84,3 +84,25 @@ def test_gpu_busy_is_a_union():
                              ev("k1", gpu, 100, 600), ev("k2", gpu, 400, 900), ev("copy", gpu, 1500, 2600)])
     s = _summary(prof, 2, {})
     assert s["step_ms"] == 1.0 and s["gpu_busy_ms"] == (800 + 500) / 1000 / 2 and s["gpu_busy"] == 1300 / 2000
+
+
+def test_size_one_and_calibration_cost(tmp_path):
+    """Size 1 is the run itself placed with the chosen calibration network (same numbers as the run with its own network),
+    and the costs are given for the large network, the calibration network and the two together."""
+    tun, data = setup(*PIPES[0])
+    p = T.sobol(T.space(tun, "gru"), 1)[0]
+    cfg = T.config(tun, "rural_lawn", "csi", "gru", p)
+    run = tmp_path / "trial_000"
+    m0 = S.one_size(cfg, data, run, "cpu")
+    same = S.size_one(run, data, tmp_path / "same", "cpu")             # no calibration.json: the network of the run
+    assert same["median"] == m0["median"] and same["params"] == m0["params"]
+    (run / "calibration.json").write_text(json.dumps({"net": {"width": 16, "lr": 1e-3, "wd": 1e-4, "iters": 100}}))
+    m = S.size_one(run, data, run / "size_1", "cpu")
+    d = cfg["model"]["odim"]
+    assert m["calib_width"] == 16 and m["params_calib"] == d * 16 + 16 + 3 * 16 + 3 and m["flops_calib"] == 2 * (d * 16 + 3 * 16)
+    assert m["params_total"] == m["params"] + m["params_calib"] and m["flops_max_total"] == m["flops_max"] + m["flops_calib"]
+    assert m["params"] == m0["params"] and m["flops_max"] == m0["flops_max"] and m["median"] != m0["median"]
+    assert json.loads((run / "size_1" / "config.json").read_text())["calib"]["net"]["width"] == 16
+    z = np.load(run / "size_1" / "errors.npz")
+    assert z["e3d"].shape[1] == len(z["ids"]) and "keep" in z.files
+    assert json.loads((run / "size_1" / "metrics.json").read_text())["median"] == m["median"]

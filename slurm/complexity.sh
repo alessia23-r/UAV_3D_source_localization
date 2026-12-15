@@ -9,6 +9,7 @@
 #SBATCH --output=results/logs/slurm_%x_%A_%a.out
 # Study on the complexity: the best trial of a study 4 and 2 times narrower and 2 times wider (a network per GPU),
 # plus the profile of the best trial itself (<trial>/profile/, TensorBoard).
+# It uses the calibration network chosen by validation.sh, so it waits for calibration.json of every model.
 #     sbatch slurm/complexity.sh rural_lawn feat gru              one model
 #     sbatch --array=0-7 slurm/complexity.sh rural_lawn           the 8 models, one node each (same order as tuning.sh)
 #     sbatch slurm/complexity.sh rural_lawn                       all the models of the scenario on one node

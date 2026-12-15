@@ -67,7 +67,9 @@ best ones for any model.
 ## 4. Complexity
 
 `slurm/complexity.sh <scenario>`, notebook `07_complexity`, on the validation sources. It does not depend on the
-choice and can run right after step 2.
+choice, but it waits for the calibration network chosen for every model (the first part of `validation.sh`), which it
+uses like the cross validation and the trajectories. Parameters and operations are given for the large network, for
+the calibration network and for the two together.
 
 - The best network of every study trained again at 1/4, 1/2 and 2 times its widths, everything else unchanged
   (`scaling.py`), with its parameters, operations per source and inference time (`complexity.py`).

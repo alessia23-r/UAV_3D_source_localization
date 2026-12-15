@@ -60,15 +60,32 @@ def flops(net, D, W, usable):
     return 2 * total[0]
 
 
+def calib_cost(cfg):
+    """Parameters and FLOP of the small calibration network of a config (chart of odim numbers -> width -> x, y, z) for one
+    source, with the same rules as flops (2 per multiply and add, biases and ReLU left out). Zero for the supervised
+    reference, which has no calibration."""
+    from src.charting.common import supervised
+    from src.charting.common.calibrate import NET
+    if supervised.is_supervised(cfg):
+        return dict(params_calib=0, flops_calib=0, calib_width=0)
+    d, w = cfg["model"]["odim"], dict(NET, **(cfg.get("calib", {}).get("net") or {}))["width"]
+    return dict(params_calib=d * w + w + 3 * w + 3, flops_calib=2 * (d * w + 3 * w), calib_width=w)
+
+
 def network_cost(cfg, D, W, mean_links):
-    """params, flops_max and flops_mean of the network of a config (D numbers per row, W waypoints)."""
+    """params, flops_max and flops_mean of the network of a config (D numbers per row, W waypoints), the same of its
+    calibration network (params_calib, flops_calib) and of the two together (params_total, flops_max_total,
+    flops_mean_total)."""
     from src.charting.common.train import pipeline_modules
     m = cfg["model"]
     with torch.random.fork_rng():
         net = pipeline_modules(cfg["pipeline"])[1].Net(D, W, m["row"], m["head"], m["size"], m["odim"], dims=m.get("dims"))
     f1, fW = flops(net, D, W, 1), flops(net, D, W, W)
     per_row = (fW - f1) / max(W - 1, 1)                               # the cost is linear in the usable waypoints
-    return dict(params=n_params(net), flops_max=fW, flops_mean=f1 + per_row * (mean_links - 1), mean_links=mean_links)
+    out = dict(params=n_params(net), flops_max=fW, flops_mean=f1 + per_row * (mean_links - 1), mean_links=mean_links)
+    c = calib_cost(cfg)
+    return dict(out, **c, params_total=out["params"] + c["params_calib"], flops_max_total=fW + c["flops_calib"],
+                flops_mean_total=out["flops_mean"] + c["flops_calib"])
 
 
 def inference_ms(net, D, W, device, n=50, warm=10):

@@ -22,12 +22,16 @@ How much network is needed. The complexity of a model is measured in three ways 
 - **inference time**: for one source alone, on the GPU of the run.
 
 1. **The same network in 4 sizes** (`src/charting/common/scaling.py`): the best trial of every study with its widths multiplied by 1/4, 1/2, 1 and 2 and
-   everything else unchanged, so only the size changes. The hyperparameters were chosen for size 1, which is therefore a little favoured.
+   everything else unchanged, so only the size changes. The hyperparameters were chosen for size 1, which is therefore a little favoured. Size 1 is
+   the trial itself, its chart placed with the chosen calibration network (`size_1/`).
 2. **How small a network can be** without losing accuracy (paired bootstrap against size 1).
 3. **All the completed trials of the tuning**: here the other hyperparameters change too, so it shows what was found, not the effect of the size.
 4. **Where the time goes**: the PyTorch profiler on the best trial of every study (`complexity.profile`, written by `slurm/complexity.sh`).
 
-Errors on the validation sources; the small calibration network (chart to x, y, z) is not counted. Everything is read from `results/optuna/` at every
+Errors on the validation sources. In sections 1 and 2 the small calibration network (chart to x, y, z) is the one chosen for every model
+(`calib_tuning.py`, `validation.sh`), as in the cross validation and on the trajectories; it is counted apart (`params_calib_k`, `MFLOP_calib`) and
+together with the large network (`params_total_M`, `GFLOP_max_total`); the figures use the large network alone. Section 3 shows the trials as the
+tuning measured them, with its usual calibration network and the large network alone. The profiler (section 4) times the large network. Everything is read from `results/optuna/` at every
 *Run All*, what is not there yet is skipped. Figures and tables are saved in `results/report/complexity/`.
 """),
     ("code", r"""
@@ -58,7 +62,9 @@ pd.set_option("display.width", 250, "display.max_columns", 50)
 
 def row(f, **first):
     m = json.loads((f / "metrics.json").read_text())
-    return dict(first, **{s: m[s] for s in STATS}, params_M=m["params"] / 1e6, GFLOP_max=m["flops_max"] / 1e9, GFLOP_mean=m["flops_mean"] / 1e9,
+    g = lambda k, s=1: m[k] / s if k in m else np.nan                 # noqa: E731, not in the trials of the tuning
+    return dict(first, **{s: m[s] for s in STATS}, params_M=m["params"] / 1e6, params_calib_k=g("params_calib", 1e3), params_total_M=g("params_total", 1e6),
+                GFLOP_max=m["flops_max"] / 1e9, GFLOP_mean=m["flops_mean"] / 1e9, MFLOP_calib=g("flops_calib", 1e6), GFLOP_max_total=g("flops_max_total", 1e9),
                 infer_ms=m["infer_ms"], train_h=m["train_s"] / 3600, memory_GB=m["mem_gb"], folder=f)
 
 
@@ -66,7 +72,7 @@ rows = []
 for f in best_folders(root=DIR):
     p, h = f.parent.name.split("_")
     for x in sorted((1, *FACTORS)):
-        d = f if x == 1 else f / f"size_{x:g}"
+        d = f / f"size_{x:g}"                                       # size 1: the trial with the chosen calibration network
         if (d / "metrics.json").exists():
             rows.append(row(d, scenario=f.parent.parent.name, pipeline=p, head=h, size=x))
 SIZES = pd.DataFrame(rows)
@@ -146,7 +152,7 @@ for (sc, p, h), t in SIZES.groupby(["scenario", "pipeline", "head"]):
         equal += [r] if v != "worse" else []
     if len(t) > 1:
         s = min(equal, key=lambda r: r["size"])
-        small.append(dict(scenario=sc, model=f"{p} {h}", smallest_equivalent=s["size"], median=s["median"], params_M=s["params_M"], GFLOP_max=s["GFLOP_max"],
+        small.append(dict(scenario=sc, model=f"{p} {h}", smallest_equivalent=s["size"], median=s["median"], params_M=s["params_M"], params_total_M=s["params_total_M"], GFLOP_max=s["GFLOP_max"],
                           parameters_vs_size_1=s["params_M"] / one["params_M"], GFLOP_vs_size_1=s["GFLOP_max"] / one["GFLOP_max"]))
 T2, T3 = pd.DataFrame(rows), pd.DataFrame(small)
 T2.to_csv(OUT / "sizes_bootstrap.csv", index=False); T3.to_csv(OUT / "smallest_equivalent.csv", index=False)
