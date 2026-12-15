@@ -82,26 +82,43 @@ def test_plan(tmp_path):
         F.plan("rural", file=f, root=root, sup_root=sup)
     everything(root)
     f.write_text(json.dumps(C.choose(root=root)))
+    n = len(F.trajectories("rural", "lawn20x20"))
     _, jobs = F.plan("rural", True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 14 + 2 and all(r.parent.name == "feat_gru" for r, _, _ in jobs[:14])    # 7 flights at 20 m and at 100 m
+    assert len(jobs) == len(set(jobs)) == 3 * n                       # every model on every flight, the choice not needed
     with pytest.raises(SystemExit):                                   # the supervised study is not there
         F.plan("rural", False, True, file=f, root=root, sup_root=sup)
     d = study(sup, "rural", "feat_gru", 0.5, 0.6)
     cfg = json.loads((d / "config.json").read_text())
     (d / "config.json").write_text(json.dumps(dict(cfg, method="supervised")))
     _, jobs = F.plan("rural", False, True, file=f, root=root, sup_root=sup)
-    assert len(jobs) == 28 and jobs[14] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:14]] == [j[1:] for j in jobs[14:]]
+    assert len(jobs) == 2 * n and jobs[n] == (d, "rural_lawn", "lawn20x20") and [j[1:] for j in jobs[:n]] == [j[1:] for j in jobs[n:]]
     names = [F.folder(*j).name for j in jobs]
-    assert names == ["feat_gru"] * 14 + ["supervised_feat_gru"] * 14 and len({F.folder(*j) for j in jobs}) == 28
+    assert names == ["feat_gru"] * n + ["supervised_feat_gru"] * n and len({F.folder(*j) for j in jobs}) == 2 * n
 
 
-@pytest.mark.parametrize("scene,main,n", [("plain", "lawn20x20", 10), ("rural", "lawn20x20", 14), ("urbandlr", "lawn20x20", 18), ("urbandlr", "lawn40x40", 18)])
-def test_trajectories(scene, main, n):
-    """Every flight at 20 m, then the same flights at 100 m."""
+def test_every_model_without_the_choice(tmp_path):
+    """--all-models alone needs no choice: the best trial of every study of the scene on every flight."""
+    pytest.importorskip("shapely")
+    root = tmp_path / "optuna"
+    everything(root)
+    c, jobs = F.plan("rural", True, file=tmp_path / "none.json", root=root)
+    t = F.trajectories("rural", "lawn20x20")
+    assert c is None and len(jobs) == 3 * len(t) and {r.parent.name for r, _, _ in jobs} == {"feat_gru", "feat_lstm", "csi_gru"}
+    assert F.folder(*jobs[0], F.VAL).parent.parent.parent == F.VAL
+
+
+@pytest.mark.parametrize("scene,main,n,thin", [("plain", "lawn20x20", 10, ["thin1", "thin3"]),
+                                               ("rural", "lawn20x20", 14, ["thin1", "thin3", "thin4"]),
+                                               ("urbandlr", "lawn20x20", 18, ["thin1", "thin2", "thin3", "thin4", "thin5"]),
+                                               ("urbandlr", "lawn40x40", 18, ["thin1", "thin2", "thin3", "thin4", "thin5"])])
+def test_trajectories(scene, main, n, thin):
+    """Every flight at 20 m, then the same flights at 100 m, then the levels of the ablation at 20 m not already there
+    (plain and rural: thin2 is lawn40x40)."""
     pytest.importorskip("shapely")
     t = F.trajectories(scene, main)
-    assert len(t) == len(set(t)) == n and t[0] == (f"{scene}_lawn", main) and t[n // 2] == (f"{scene}_lawn100", main)
-    assert [w for s, w in t[:n // 2]] == [w for s, w in t[n // 2:]] and (f"{scene}_lawn100", "lawn40x40") in t
+    assert len(t) == len(set(t)) == n + len(thin) and t[0] == (f"{scene}_lawn", main) and t[n // 2] == (f"{scene}_lawn100", main)
+    assert [w for s, w in t[:n // 2]] == [w for s, w in t[n // 2:n]] and (f"{scene}_lawn100", "lawn40x40") in t
+    assert t[n:] == [(f"{scene}_lawn", w) for w in thin]
 
 
 def test_config(tmp_path):
@@ -112,3 +129,5 @@ def test_config(tmp_path):
     assert c["calib"]["net"]["width"] == 512
     t = F.final_config(d, "rural_circle", "all", test=True)
     assert t["eval_set"] == "val" and t["train"]["steps"] == 100
+    v = F.final_config(d, "rural_circle", "all", val=True)
+    assert v["eval_set"] == "val" and v["train"]["steps"] == 9

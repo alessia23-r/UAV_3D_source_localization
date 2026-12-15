@@ -7,7 +7,8 @@
 #SBATCH --time=2-00:00:00
 #SBATCH --output=results/logs/slurm_%x_%j.out
 # After the ray tracing, only processors: all the links are there (generate --collect), receiver, MUSIC4 on val and test
-# with every waypoint, with the named subsets and lawn40x40, input files of the tuning (if experiments/tuning.json has its waypoints).
+# with every waypoint, with the named subsets, lawn40x40 and the ablation thin<k> (lawn only), input files of the tuning
+# (if experiments/tuning.json has its waypoints).
 #     sbatch slurm/receiver.sh rural_lawn
 #     sbatch --dependency=afterok:<job of the ray tracing> slurm/receiver.sh rural_lawn      starts when that one is over
 # What is already done is skipped.
@@ -23,6 +24,11 @@ import numpy as np, sys
 from src.scene.layout import make
 print(*[k for k in np.load(make(sys.argv[1])).files if k not in ('sources', 'heights', 'waypoints')])" "$SC" | tail -n 1)
 [[ $SC == *_lawn || $SC == *_lawn100 ]] && SUB="$SUB lawn40x40"                                    # lawn100: same nodes and subsets as lawn, at 100 m
+[[ $SC == *_lawn ]] && SUB="$SUB $(python -c "
+import numpy as np, sys
+from src.common.waypoints import thin_levels
+from src.scene.layout import make
+print(*thin_levels(np.load(make(sys.argv[1]))['waypoints']))" "$SC" | tail -n 1)"                                  # ablation on the number of waypoints
 SUB="$SUB $(python -c "
 import json, sys
 print(json.load(open('experiments/tuning.json'))['waypoints'].get(sys.argv[1], ''))" "$SC")"                       # waypoints of the tuning too

@@ -9,6 +9,11 @@ their links are not used at all (charting: their rows are removed, not only mask
                     (lawn20x20, lawn20x10, ...), L and S multiples of the dense grid
     first<k>        the first k waypoints of lawn20x20 flown from the north west corner (ablation on the length of the
                     flight)
+    thin<k>         ablation on the number of waypoints, spread evenly: the nodes of the 20 m grid of the serpentine halved
+                    k times, nested (thin1 a checkerboard of the grid, thin2 every other node along both axes, thin3 a
+                    checkerboard of those, ...), in the order of lawn20x20; the detours around buildings are left out.
+                    The levels go on while they keep more than 4 waypoints (thin_levels); with 4 the ablation ends on
+                    the named subset corners
     street, ...     named subsets of a trajectory (subsets in configs/scenarios.json, e.g. street: the waypoints of the
                     serpentine that never fly over a building), in flight order; indices saved in the layout by
                     src/scene/layout.py, need the scenario
@@ -30,13 +35,14 @@ NAMED = sorted({k for t in json.loads((ROOT / "configs" / "scenarios.json").read
                 for k in t.get("subsets", {})})
 LAWN = re.compile(r"lawn(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")
 FIRST = re.compile(r"first(\d+)")
+THIN = re.compile(r"thin(\d+)")
 
 
 def check(which):
     """argparse type: a valid subset name."""
-    if which in WAYPOINTS or which in NAMED or LAWN.fullmatch(which) or FIRST.fullmatch(which):
+    if which in WAYPOINTS or which in NAMED or LAWN.fullmatch(which) or FIRST.fullmatch(which) or THIN.fullmatch(which):
         return which
-    raise ValueError(f"waypoints {which!r}, expected one of {WAYPOINTS + tuple(NAMED)}, lawn<L>x<S> or first<k>")
+    raise ValueError(f"waypoints {which!r}, expected one of {WAYPOINTS + tuple(NAMED)}, lawn<L>x<S>, first<k> or thin<k>")
 
 
 def lawn_subset(q, line, step, tol=0.5, north_first=False):
@@ -75,6 +81,32 @@ def lawn_subset(q, line, step, tol=0.5, north_first=False):
     return np.concatenate(out)
 
 
+def thin_subset(q, k, step=20.0, tol=0.5):
+    """Indices of thin<k> (see the top of the file), in the order of lawn20x20."""
+    q = np.asarray(q, float)
+    base = lawn_subset(q, step, step)
+    g = []
+    for a in (0, 1):                                                   # grid coordinates from the first line, as lawn_subset
+        v, n = np.unique(q[:, a].round(1), return_counts=True)
+        g.append((q[:, a] - v[n > 2].min()) / step)
+    col, row = (np.round(x).astype(int) for x in g)
+    node = (np.abs(g[0] - col) * step < tol) & (np.abs(g[1] - row) * step < tol)
+    m = 2 ** (k // 2)
+    keep = node & (col % m == 0) & (row % m == 0)
+    if k % 2:                                                          # checkerboard of the nodes kept so far
+        keep &= ((col // m + row // m) % 2 == 0)
+    return base[keep[base]]
+
+
+def thin_levels(q):
+    """The names thin1, thin2, ... of the levels with more than 4 waypoints."""
+    out, k = [], 1
+    while len(thin_subset(q, k)) > 4:
+        out.append(f"thin{k}")
+        k += 1
+    return out
+
+
 def named(q, which, scenario):
     """Indices of the named subset saved in the layout of the scenario (the same waypoints as q)."""
     if scenario is None:
@@ -100,6 +132,9 @@ def select(q, which="all", scenario=None):
     m = FIRST.fullmatch(which)
     if m:
         return lawn_subset(q, 20.0, 20.0, north_first=True)[:int(m[1])]
+    m = THIN.fullmatch(which)
+    if m:
+        return thin_subset(q, int(m[1]))
     m = LAWN.fullmatch(which)
     if m:
         return lawn_subset(q, float(m[1]), float(m[2]))
