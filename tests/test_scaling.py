@@ -48,7 +48,9 @@ def test_profile(tmp_path, pipeline, D):
     s = profile(T.config(tun, "rural_lawn", pipeline, "gru", p), data, tmp_path / "profile", "cpu")
     assert json.loads((tmp_path / "profile" / "summary.json").read_text())["train"]["step_ms"] == s["train"]["step_ms"]
     for k in ("train", "infer"):
-        assert s[k]["step_ms"] > 0 and "head" in "".join(s[k]["parts"]) and (tmp_path / "profile" / f"{k}.txt").exists()
+        parts = s[k]["parts_ms"]
+        assert s[k]["step_ms"] > 0 and "head" in "".join(parts) and (tmp_path / "profile" / f"{k}.txt").exists()
+        assert all(v > 0 for v in parts.values()) and sum(parts.values()) < s[k]["step_ms"]      # forward only, inside the step
     assert len(list((tmp_path / "profile" / "tb").glob("*.pt.trace.json"))) == 2
 
 

@@ -88,38 +88,59 @@ PROFILE_INFER = dict(wait=5, warmup=5, active=20)    # the same for the placemen
 
 
 class Parts:
-    """Marks the forward pass of each part of the network (its direct submodules: rows, head, fusion...) in the profile,
-    as part:<name>. The backward pass is not split by part: it is in the totals of the step."""
+    """The forward pass of each part of the network (its direct submodules: rows, head, fusion...): marked in the trace as
+    part:<name>, and timed while `on` is set, with CUDA events on the GPU (the time of its kernels) and the clock on the
+    CPU. The backward pass is not split by part: it is in the totals of the step."""
 
-    def __init__(self, net):
-        self.open, self.hooks = {}, []
+    def __init__(self, net, device):
+        self.cuda, self.on, self.open, self.times, self.hooks = device == "cuda", False, {}, {}, []
         for name, m in net.named_children():
             if any(True for _ in m.parameters()):
                 self.hooks.append(m.register_forward_pre_hook(lambda m, x, name=name: self.enter(name)))
                 self.hooks.append(m.register_forward_hook(lambda m, x, y, name=name: self.exit(name)))
 
+    def mark(self):
+        if self.cuda:
+            e = torch.cuda.Event(enable_timing=True)
+            e.record()
+            return e
+        return time.perf_counter()
+
     def enter(self, name):
-        self.open[name] = torch.profiler.record_function(f"part:{name}")
-        self.open[name].__enter__()
+        rf = torch.profiler.record_function(f"part:{name}")
+        rf.__enter__()
+        self.open[name] = (rf, self.mark() if self.on else None)
 
     def exit(self, name):
-        self.open.pop(name).__exit__(None, None, None)
+        rf, t0 = self.open.pop(name)
+        if t0 is not None:
+            self.times.setdefault(name, []).append((t0, self.mark()))
+        rf.__exit__(None, None, None)
+
+    def ms(self, n):
+        """Forward time of every part [ms] per step, over the n steps timed, then forget them."""
+        if self.cuda:
+            torch.cuda.synchronize()
+        out = {k: sum(a.elapsed_time(b) if self.cuda else 1000 * (b - a) for a, b in v) / max(n, 1) for k, v in self.times.items()}
+        self.times = {}
+        return out
 
     def remove(self):
         for h in self.hooks:
             h.remove()
 
 
-def _summary(prof, active):
-    """ms per step: wall time of a step on the CPU side, GPU busy time, and forward time of every part."""
-    ev = prof.key_averages()
-    steps = [e for e in ev if e.key.startswith("ProfilerStep")]
-    step_ms = sum(e.cpu_time_total for e in steps) / 1000 / max(active, 1)
-    gpu_ms = sum(e.self_device_time_total for e in ev) / 1000 / max(active, 1)
-    parts = {e.key[5:]: dict(cpu_ms=e.cpu_time_total / 1000 / max(active, 1), gpu_ms=e.device_time_total / 1000 / max(active, 1))
-             for e in ev if e.key.startswith("part:")}
+def _summary(prof, active, parts):
+    """ms per step: wall time of a step (CPU side, the step waits for the GPU at its end), time of the GPU kernels, and
+    forward time of every part. Read from the events themselves: the trace also holds a GPU copy of every annotation."""
+    from torch.autograd import DeviceType
+    ev = prof.events()
+    step_ms = sum(e.time_range.elapsed_us() for e in ev
+                  if e.device_type == DeviceType.CPU and e.name.startswith("ProfilerStep")) / 1000 / max(active, 1)
+    gpu_ms = sum(e.time_range.elapsed_us() for e in ev if e.device_type != DeviceType.CPU
+                 and not e.name.startswith(("ProfilerStep", "part:"))) / 1000 / max(active, 1)
     return dict(step_ms=step_ms, gpu_busy_ms=gpu_ms, gpu_busy=gpu_ms / step_ms if step_ms > 0 and gpu_ms > 0 else float("nan"),
-                parts=parts)
+                parts_ms=parts)
 
 
 def _table(prof, device):
@@ -141,11 +162,13 @@ def profile(cfg, data, out, device=None):
     opts = dict(activities=acts, record_shapes=True, profile_memory=True)
     cfg = train.merge(cfg, {"train": {"steps": sum(PROFILE_STEPS.values()) + 1}})
     log = train.Log(out / "log.txt")
-    parts = []
+    parts, first = [], PROFILE_STEPS["wait"] + PROFILE_STEPS["warmup"]
+    last = first + PROFILE_STEPS["active"]
 
     def on_step(step, net):
         if not parts:                                                 # first step: the network exists now
-            parts.append(Parts(net))
+            parts.append(Parts(net, device))
+        parts[0].on = first <= step + 1 < last                        # time the forward of the next step if recorded
         prof.step()
 
     if device == "cuda":
@@ -156,7 +179,8 @@ def profile(cfg, data, out, device=None):
                               scale=data["scale"], on_step=on_step)
     mem_train = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
     (out / "train.txt").write_text(_table(prof, device))
-    res = dict(train=dict(_summary(prof, PROFILE_STEPS["active"]), batch=cfg["train"]["batch"], mem_gb=mem_train))
+    res = dict(train=dict(_summary(prof, PROFILE_STEPS["active"], parts[0].ms(PROFILE_STEPS["active"])),
+                          batch=cfg["train"]["batch"], mem_gb=mem_train))
 
     W, D = data["mask"].shape[1], data["X"].shape[2]
     x, mk = torch.randn(1, W, D, device=device), torch.ones(1, W, device=device)
@@ -165,11 +189,13 @@ def profile(cfg, data, out, device=None):
         torch.cuda.reset_peak_memory_stats()
     with torch.no_grad(), torch.profiler.profile(**opts, schedule=schedule(**PROFILE_INFER, repeat=1),
                                                  on_trace_ready=tensorboard_trace_handler(str(out / "tb"), worker_name="infer")) as prof:
-        for _ in range(sum(PROFILE_INFER.values()) + 1):
+        first = PROFILE_INFER["wait"] + PROFILE_INFER["warmup"]
+        for i in range(sum(PROFILE_INFER.values()) + 1):
+            parts[0].on = first <= i < first + PROFILE_INFER["active"]
             net(x, mk)[0].cpu()                                       # the copy waits for the GPU
             prof.step()
     (out / "infer.txt").write_text(_table(prof, device))
-    res["infer"] = dict(_summary(prof, PROFILE_INFER["active"]),
+    res["infer"] = dict(_summary(prof, PROFILE_INFER["active"], parts[0].ms(PROFILE_INFER["active"])),
                         mem_gb=torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan"))
     for p in parts:
         p.remove()
@@ -177,6 +203,5 @@ def profile(cfg, data, out, device=None):
     (out / "summary.json").write_text(json.dumps(res, indent=2))
     t, i = res["train"], res["infer"]
     log(f"profile: training step {t['step_ms']:.1f} ms (GPU busy {t['gpu_busy_ms']:.1f} ms), one source {i['step_ms']:.2f} ms; "
-        "forward per part (ms per step): " + ", ".join(f"{k} {v['gpu_ms' if device == 'cuda' else 'cpu_ms']:.2f}"
-                                                       for k, v in t["parts"].items()))
+        "forward per part (ms per step): " + ", ".join(f"{k} {v:.2f}" for k, v in t["parts_ms"].items()))
     return res
