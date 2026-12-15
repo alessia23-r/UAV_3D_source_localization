@@ -37,6 +37,8 @@ and the same named subsets). The figures show the two heights apart, one figure 
 6. **Every flight** on the cells map, one figure per scene and height.
 7. **Direction error against the angle from the vertical**: the same flight at 20 and at 100 m.
 8. **Every flight at 20 m and at 100 m** side by side; the significance of the difference in its table.
+9. **Ablation on the number of waypoints** at 20 m: the serpentine halved again and again (`thin<k>`, nested halvings
+   of the 20 m grid, waypoints spread evenly), down to the 4 corners. Sections 1 to 8 leave these levels out.
 
 It reads only `results/music/` (written by `slurm/receiver.sh`) and the received files; what is not there yet is
 skipped. The medians of two flights are comparable only together with the share of localized sources: a flight that
@@ -78,6 +80,7 @@ def flight_name(traj, wp):
 
 def load():
     # every MUSIC4 file of the new flights: (scene, trajectory, set, waypoints) -> per source 3D error, NaN if not localized
+    # (the levels thin<k> of the ablation go to ABL, section 9)
     pat = re.compile(rf"({'|'.join(SCENES)})_({'|'.join(TRAJ)})_({'|'.join(SETS)})(?:_(\w+))?\.npz")
     out = {}
     for f in sorted(MDIR.glob("*.npz")):
@@ -95,6 +98,8 @@ def load():
 
 
 M = load()
+ABL = {k: v for k, v in M.items() if re.fullmatch(r"thin\d+", k[3])}
+M = {k: v for k, v in M.items() if k not in ABL}
 LAY = {}
 for scene in SCENES:
     for t in TRAJ:
@@ -594,6 +599,72 @@ else:
     F.to_csv(OUT / "flights_20_100.csv", index=False)
     display(F.style.format({"median_20m": "{:.2f}", "median_100m": "{:.2f}", "localized_20m": "{:.1%}",
                             "localized_100m": "{:.1%}"}).hide(axis="index"))
+""")),
+    ("md", r"""
+## 9. Ablation on the number of waypoints
+At 20 m, the whole serpentine `lawn20x20`, then its levels `thin1`, `thin2`, ... (each one the previous halved on the
+20 m grid, the waypoints spread evenly) and last the 4 `corners`. In plain and rural `thin2` is the same as `lawn40x40`.
+**What it shows**: on the val and test sources, the share of localized sources and the median 3D error of the
+localized ones against the number of waypoints (logarithmic axis), one curve per scene. The table gives the statistics
+and, for every level, the difference of the median from the level before with its 95% interval (paired bootstrap on
+the sources that both localize), **yes** where the interval does not contain 0.
+"""),
+    ("code", when("len(ABL)", "no MUSIC4 on the levels of the ablation yet (sbatch slurm/receiver.sh <scene>_lawn)", r"""
+def plain_log(a):
+    a.set_major_locator(LogLocator(subs=(1, 2, 5)))
+    a.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    a.set_minor_formatter(NullFormatter())
+
+
+def levels(scene):
+    # the flights of the ablation of the scene at 20 m, from the most waypoints to the fewest, without repetitions
+    q = LAY[(scene, "lawn")]["waypoints"]
+    names = ["lawn20x20"] + sorted({k[3] for k in ABL if k[0] == scene}, key=lambda w: int(w[4:])) + ["corners"]
+    out, seen = [], []
+    for w in names:
+        k = set(select(q, w, f"{scene}_lawn").tolist())
+        if k not in seen:
+            out.append((w, len(k))); seen.append(k)
+    return out
+
+
+ALL = {**M, **ABL}
+rows = []
+fig, axes = plt.subplots(2, 2, figsize=(11, 7.5), sharex=True)
+for j, s in enumerate(SETS):
+    for scene in SCENES:
+        if (scene, "lawn") not in LAY:
+            continue
+        lv = [(w, n) for w, n in levels(scene) if (scene, "lawn", s, w) in ALL]
+        if not lv:
+            continue
+        x, med, loc_share, prev = [], [], [], None
+        for w, n in lv:
+            e = ALL[(scene, "lawn", s, w)]["e"]
+            loc = e.dropna()
+            r = dict(set=s, scene=scene, flight=w, W=n, localized=len(loc) / len(e), **loc_stats(loc.values))
+            if prev is not None:
+                both = loc.index.intersection(prev.dropna().index)
+                if len(both) > 1:
+                    dm, (a, b) = paired_bootstrap(e[both].values, prev[both].values)
+                    r.update({"vs level before [m]": f"{dm:+.2f} [{a:+.2f}, {b:+.2f}]", "significant": "yes" if a > 0 or b < 0 else "no"})
+            rows.append(r); prev = e
+            x.append(n); med.append(r["median"]); loc_share.append(r["localized"])
+        axes[0, j].plot(x, loc_share, "o-", label=scene); axes[1, j].plot(x, med, "o-", label=scene)
+    axes[0, j].set(title=f"{s} sources", ylabel="localized sources"); axes[0, j].set_ylim(0, 1.02)
+    axes[1, j].set(xlabel="waypoints", ylabel="median 3D error [m]", xscale="log"); axes[1, j].set_ylim(bottom=0)
+    for ax in axes[:, j]:
+        ax.grid(True, which="both", alpha=0.3); plain_log(ax.xaxis)
+axes[0, 0].legend(fontsize=8)
+fig.suptitle("MUSIC4, ablation on the number of waypoints at 20 m", x=0.01, ha="left")
+plt.tight_layout(); fig.savefig(OUT / "ablation.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+A = pd.DataFrame(rows)
+A.to_csv(OUT / "ablation.csv", index=False)
+for s in SETS:
+    t = A[A["set"] == s].drop(columns="set")
+    if len(t):
+        print(f"{s} sources")
+        display(t.style.format({"localized": "{:.1%}", **{k: "{:.2f}" for k in STATS}}, na_rep="").hide(axis="index"))
 """)),
 ]
 
