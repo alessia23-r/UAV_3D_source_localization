@@ -16,7 +16,8 @@ level itself does not reach the network; the noise and the number of usable wayp
 
 ## Setup
 
-`src/charting/common/power.py`, notebook `power_test`. One scenario (`plain_lawn`, `lawn20x20` at 20 m), one network
+`src/charting/common/power.py`, notebook `power_test`. The first run on the spark (14 December 2026, default config) is kept as
+a preliminary: `notebooks/preliminary/preliminary_power.ipynb`, results in `old/preliminary/results/power/`. One scenario (`plain_lawn`, `lawn20x20` at 20 m), one network
 (`feat`, `gru`, the default config of the tuning, no tuning), validation sources only. The ray tracing does not change:
 the receiver is run again with another transmit power, same noise.
 
