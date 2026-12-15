@@ -30,10 +30,11 @@ a lower SNR on every link and fewer usable waypoints (SNR above eta).
 
 **Networks** (same config and seed, only the input of the training changes):
 - `P0`, `P10`, `P20`, `P30`: every train source at that power;
-- `mix`: every train source at 0, 10, 20 or 30 dBm, drawn at random.
+- `mix` (the multi-power network): every train source at 0, 10, 20 or 30 dBm, drawn at random.
 
-**Test conditions** (every val source): `P0` ... `P30` at that power, `mix` at a power drawn at random (another draw
-than the training). The known sources (5% of the train sources) give the calibration of the chart; a network alone is
+**Test conditions** (every val source): `P0` ... `P30` all at that power; `mix` (sources at random powers) each at a
+power drawn at random among the four (another draw than the training). `mix` is thus both a network and a test
+condition: the text says which one. The known sources (5% of the train sources) give the calibration of the chart; a network alone is
 calibrated with the known sources at the power of the condition.
 
 **Ensemble of P0 ... P30** (the experts): every expert is calibrated with the same known sources transmitting at its
@@ -54,7 +55,7 @@ own power (P0 with the known sources at 0 dBm, P10 at 10 dBm, ...), and every so
 **Statistics.** The error of a source is the mean of its 3D error over the draws of the known sources. Intervals: 95%
 bootstrap of the median. A comparison between two ways is a paired bootstrap of the difference of the medians on the
 same sources: **significant** when its interval does not contain 0. MUSIC4 gives a position only to the sources it can
-localize: its median is over those sources and is never paired with the networks.
+localize: its statistics are over those sources, and in section 6 it is paired with the networks on those sources.
 
 To reproduce: `sbatch slurm/power.sh plain_lawn` (the received files and MUSIC4 at every power of `SWEEP`), then
 `python -m src.charting.common.power --scenario plain_lawn --pipeline feat --head gru --root old/preliminary/results/power`.
@@ -287,26 +288,32 @@ print(f"the network trained at 10 dBm covers {low10} to {high10} dBm (at most {M
 """)),
     ("md", r"""
 ## 5. The ensemble at fixed powers
-**What it shows.** For the val sources at each power: `ens_true` and `ens_est`, the network of that power alone (the
-best single network there) and the network trained at 20 dBm (what we use today), with their 95% intervals.
+**What it shows.** For the val sources at each power (all at 0, then all at 10, 20 and 30 dBm): the median 3D error of
+`ens_est` (every source localized by the expert of its estimated power), of the networks trained at one power only,
+20 dBm (`P20`, what we use today) and 10 dBm (`P10`), and of MUSIC4 (dashed, localized sources only), with the 95%
+intervals of the median.
 
-**How to read it.** At a fixed power `ens_true` uses the expert of that power, so it matches the network of that power;
-`ens_est` differs only where the class of a source is estimated wrong (section 1). The gap from `P20` is what the
-ensemble gains over a single network trained at 20 dBm.
+**How to read it.** Where `ens_est` is below `P20` and `P10` the ensemble gains over a single network trained at one
+power; where the lines meet a single network is already enough at that power. `ens_true` (the expert of the true
+power) is in the table only: at a fixed power it gives the same numbers as `ens_est` up to the sources whose class is
+estimated wrong (section 1).
 """),
     ("code", when("READY", "no study yet", r"""
-ways = {"ens_true": "C5", "ens_est": "C6", "own power": "C0", "P20": "C2"}
 fig, ax = plt.subplots(figsize=(8, 4.4))
 x = np.arange(len(NETS))
-for k, (w, col) in enumerate(ways.items()):
-    v = [med_ci(errors(c if w == "own power" else w, c)) for c in NETS]
-    m, lo, hi = map(np.array, zip(*v))
-    ax.errorbar(x + (k - 1.5) * 0.08, m, yerr=[m - lo, hi - m], fmt="-o", ms=4, capsize=3, color=col,
-                label="network of that power alone" if w == "own power" else w)
+for k, (w, col, lab) in enumerate([("ens_est", "C6", "ens_est (expert of the estimated power)"),
+                                   ("P20", "C2", "network trained at 20 dBm"), ("P10", "C1", "network trained at 10 dBm")]):
+    m, lo, hi = map(np.array, zip(*[med_ci(errors(w, c)) for c in NETS]))
+    ax.errorbar(x + (k - 1) * 0.08, m, yerr=[m - lo, hi - m], fmt="-o", ms=4, capsize=3, color=col, label=lab)
+mus = [music(c) for c in NETS]
+if all(mu is not None for mu in mus):
+    m, lo, hi = map(np.array, zip(*[med_ci(mu.dropna()) for mu in mus]))
+    ax.errorbar(x + 0.24, m, yerr=[m - lo, hi - m], fmt="--s", ms=4, capsize=3, color="0.3", label="MUSIC4 (localized sources)")
 ax.set_xticks(x); ax.set_xticklabels([f"{p} dBm" for p in POWERS])
-ax.set(xlabel="power of the val sources", ylabel="median 3D error [m]", title="ensemble at fixed powers")
+ax.set(xlabel="power of the val sources (all at the same power)", ylabel="median 3D error [m]",
+       title="sources at fixed powers: ensemble, single-power networks, MUSIC4")
 ax.set_ylim(bottom=0); ax.grid(True, axis="y", alpha=0.3); ax.legend(fontsize=8)
-plt.tight_layout(); fig.savefig(OUT / "5_ensemble_fixed.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+plt.tight_layout(); fig.savefig(OUT / "5_fixed_powers.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
     ("md", r"""
 **Table and verdicts.** `ens_true` and `ens_est` against the network trained at 20 dBm, paired on the same sources.
@@ -352,8 +359,45 @@ ax.grid(True, axis="y", alpha=0.3)
 plt.tight_layout(); fig.savefig(OUT / "6_random_powers.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
     ("md", r"""
-**Table and verdicts.** Every way against the network `mix`, paired on the same sources, with the other statistics
-of the 3D error. MUSIC4: median of the localized sources and the share it localizes, not paired.
+**Median and tail by the power of the source.** The same test (every val source at a random power), with the sources
+grouped by the power they were drawn at. For each way the line is the median 3D error and the coloured band reaches up
+to the 95th percentile (p95): a wide band means a long tail of large errors. Ways: the multi-power network (`mix`),
+`ens_est`, the networks trained at 20 and at 10 dBm, MUSIC4 (localized sources only).
+
+**How to read it.** The median says how well a way localizes a typical source at that power, the top of the band how
+bad its worst 5% are. A way is robust to unknown powers when both stay low at every power.
+"""),
+    ("code", when("READY", "no study yet", r"""
+z = np.load(IN / "power_mix.npz")
+drawn = pd.Series(np.array(POWERS)[z["true"]], index=z["ids"])
+ways = [("mix", "C4", "multi-power network (mix)"), ("ens_est", "C6", "ens_est"), ("P20", "C2", "network trained at 20 dBm"),
+        ("P10", "C1", "network trained at 10 dBm")]
+series = {lab: (errors(w, "mix"), col) for w, col, lab in ways}
+mu = music("mix")
+if mu is not None:
+    series["MUSIC4 (localized sources)"] = (mu.dropna(), "0.3")
+fig, ax = plt.subplots(figsize=(8.5, 4.8))
+rows = []
+for lab, (e, col) in series.items():
+    p = drawn.reindex(e.index)
+    med = np.array([np.median(e[p == q]) for q in POWERS])
+    p95 = np.array([np.percentile(e[p == q], 95) for q in POWERS])
+    ax.plot(POWERS, med, "-o", ms=4, color=col, label=lab, ls="--" if lab.startswith("MUSIC") else "-")
+    ax.fill_between(POWERS, med, p95, color=col, alpha=0.12)
+    rows += [dict(way=lab, power=q, sources=int((p == q).sum()), median=a, p95=b) for q, a, b in zip(POWERS, med, p95)]
+ax.set_xticks(POWERS)
+ax.set(xlabel="power the source was drawn at [dBm]", ylabel="3D error [m]: line median, band up to p95",
+       title="sources at random powers, by their power")
+ax.set_ylim(bottom=0); ax.grid(True, alpha=0.3); ax.legend(fontsize=8)
+plt.tight_layout(); fig.savefig(OUT / "6_random_by_power.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
+B = pd.DataFrame(rows)
+B.to_csv(OUT / "6_random_by_power.csv", index=False)
+display(B.pivot(index="way", columns="power", values=["median", "p95"]).style.format("{:.2f}"))
+""")),
+    ("md", r"""
+**Table and verdicts.** Every way against the multi-power network `mix`, paired on the same sources, with the other
+statistics of the 3D error. MUSIC4: every statistic and the paired comparison are on the sources it localizes
+(`localized`: their share); when it localizes all of them the comparison is on the same sources as the others.
 """),
     ("code", when("READY", "no study yet", r"""
 S = pd.read_csv(IN / "summary.csv")
@@ -370,7 +414,10 @@ for w in ["mix", "ens_true", "ens_est"] + NETS:
 if mu is not None:
     loc = mu.dropna()
     m, lo, hi = med_ci(loc)
-    rows.append(dict(way="MUSIC4", median=m, ci=f"[{lo:.2f}, {hi:.2f}]", localized=len(loc) / len(mu)))
+    dm, a, b, v = versus(loc, ref)                                    # paired on the sources MUSIC4 localizes
+    rows.append(dict(way="MUSIC4", median=m, ci=f"[{lo:.2f}, {hi:.2f}]", p90=np.percentile(loc, 90),
+                     p95=np.percentile(loc, 95), rmse=np.sqrt(np.mean(loc ** 2)), mae=loc.mean(),
+                     **{"vs mix [m]": f"{dm:+.2f} [{a:+.2f}, {b:+.2f}]", "verdict": v}, localized=len(loc) / len(mu)))
 Q = pd.DataFrame(rows)
 Q.to_csv(OUT / "6_random_powers.csv", index=False)
 display(Q.style.format({"median": "{:.2f}", "p90": "{:.2f}", "p95": "{:.2f}", "rmse": "{:.2f}", "mae": "{:.2f}",
