@@ -50,3 +50,20 @@ def test_profile(tmp_path, pipeline, D):
     for k in ("train", "infer"):
         assert s[k]["step_ms"] > 0 and "head" in "".join(s[k]["parts"]) and (tmp_path / "profile" / f"{k}.txt").exists()
     assert len(list((tmp_path / "profile" / "tb").glob("*.pt.trace.json"))) == 2
+
+
+def test_one_size_stop_and_go_on(tmp_path, monkeypatch):
+    """A network of the size study (and of final.py, which uses one_size) goes on from its save after a stop."""
+    tun, data = setup(*PIPES[0])
+    p = T.sobol(T.space(tun, "gru"), 1)[0]
+    cfg = S.scaled(T.config(tun, "rural_lawn", "csi", "gru", p), 0.25)
+    m0 = S.one_size(cfg, data, tmp_path / "a", "cpu")
+    real = S.train.Resume
+    monkeypatch.setattr(S.train, "Resume", type("Stopped", (real,), {"__init__": lambda self, path, every: real.__init__(self, path, every, stop_at=17)}))
+    with pytest.raises(real.Stop):
+        S.one_size(cfg, data, tmp_path / "b", "cpu")
+    assert (tmp_path / "b" / "resume.pt").exists()
+    monkeypatch.setattr(S.train, "Resume", real)
+    m1 = S.one_size(cfg, data, tmp_path / "b", "cpu")
+    assert "resumed at step 17" in (tmp_path / "b" / "log.txt").read_text() and not (tmp_path / "b" / "resume.pt").exists()
+    assert m0["median"] == m1["median"]

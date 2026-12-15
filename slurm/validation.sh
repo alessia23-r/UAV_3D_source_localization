@@ -5,14 +5,15 @@
 #SBATCH --gres=gpu:4
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=7-00:00:00
+#SBATCH --time=1-00:00:00
 #SBATCH --output=results/logs/slurm_%x_%A_%a.out
 # After the tuning, for the best trial of a study: choice of the calibration network, then cross validation (a fold per GPU).
 #     sbatch slurm/validation.sh rural_lawn feat gru              one model
 #     sbatch --array=0-7 slurm/validation.sh rural_lawn           the 8 models, one node each (same order as tuning.sh)
 #     sbatch slurm/validation.sh rural_lawn                       all the models of the scenario on one node
 #     sbatch slurm/validation.sh rural_lawn supervised            the supervised reference, only the cross validation
-# The same command again goes on after a stop.
+# The same command again goes on after a stop (a fold resumes from its last save), so with 1 day per job use a chain:
+#     bash slurm/chain.sh 3 slurm/validation.sh rural_lawn feat gru
 set -euo pipefail
 source slurm/env.sh
 SC=${1:?scenario}

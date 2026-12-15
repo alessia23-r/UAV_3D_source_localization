@@ -13,6 +13,8 @@ The hyperparameters are those of the run; the calibration network is the one in 
 there is one. One fold at a time on every visible GPU; the same command again does only the folds that are missing.
 
 Output in <run>/cv/: fold_<k>.npz (errors of the sources left out), then cv.npz (all of them) and cv.json (metrics).
+A fold saves its training every 30 minutes (fold_<k>_resume.pt, removed at the end), so a job stopped by its time limit
+goes on from there.
 --test: 2 folds of 100 steps in <run>/cv_test/, only to see that everything works.
 """
 import argparse
@@ -23,7 +25,7 @@ import numpy as np
 
 from src.charting.common import supervised, train
 from src.charting.common.calib_tuning import best_folders
-from src.charting.common.tuning import OUT, run_jobs, short, visible_gpus
+from src.charting.common.tuning import OUT, RESUME_EVERY, run_jobs, short, visible_gpus
 from src.metrics.metrics import STATS, loc_stats
 
 FOLDS = 8
@@ -50,12 +52,15 @@ def one_fold(cfg, data, k, out, n=FOLDS, device=None):
     left = folds(trainval, n)[k]
     split = dict(train=np.setdiff1d(trainval, left), val=left)
     log = train.Log(out / f"fold_{k}.log")
-    Z, _, info = train.fit(cfg, data["X"], data["mask"], data["pos"], split, log, device, data["cols"], scale=data["scale"])
+    res = train.Resume(out / f"fold_{k}_resume.pt", RESUME_EVERY)
+    Z, _, info = train.fit(cfg, data["X"], data["mask"], data["pos"], split, log, device, data["cols"], scale=data["scale"],
+                           resume=res)
     met, err = train.evaluate(Z, data["pos"], split, data["mask"], cfg, device)
     log(f"fold {k + 1} of {n}: median {met['median']:.2f}  p90 {met['p90']:.2f}  MAE {met['mae']:.2f} m  |  {info['train_s']:.0f} s")
     tmp = out / f".fold_{k}.npz"
     np.savez(tmp, ids=err["ids"], e3d=err["e3d"], n=n)
     tmp.rename(out / f"fold_{k}.npz")
+    res.remove()
 
 
 def collect(out, n, cfg):

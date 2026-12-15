@@ -2,6 +2,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from src.charting.common import crossval as V
 from tests.test_train_smoke import PIPES, small
@@ -38,3 +39,22 @@ def test_crossval(tmp_path, monkeypatch):
     for s in seen:
         assert not np.intersect1d(s["train"], s["val"]).size and np.array_equal(np.union1d(s["train"], s["val"]), np.sort(tv))
     assert len(m["fold_median"]) == 3 and np.isfinite([m["median"], m["p90"], m["fold_std"]]).all()
+
+
+def test_fold_stop_and_go_on(tmp_path, monkeypatch):
+    """A fold stopped by the time limit goes on from its save, with the same errors as a fold never stopped."""
+    cfg, X, mask, pos, split = small(*PIPES[0], steps=40)
+    cfg["calib"].update(frac=0.2, draws=2, net=dict(width=16, iters=50))
+    data = dict(X=X, mask=mask, pos=pos, split=split, cols=np.arange(X.shape[1]), scale=None)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    V.one_fold(cfg, data, 1, a, 3, "cpu")
+    real = V.train.Resume
+    monkeypatch.setattr(V.train, "Resume", type("Stopped", (real,), {"__init__": lambda self, path, every: real.__init__(self, path, every, stop_at=17)}))
+    with pytest.raises(real.Stop):
+        V.one_fold(cfg, data, 1, b, 3, "cpu")
+    assert (b / "fold_1_resume.pt").exists() and not (b / "fold_1.npz").exists()
+    monkeypatch.setattr(V.train, "Resume", real)
+    V.one_fold(cfg, data, 1, b, 3, "cpu")
+    assert "resumed at step 17" in (b / "fold_1.log").read_text() and not (b / "fold_1_resume.pt").exists()
+    assert np.array_equal(np.load(a / "fold_1.npz")["e3d"], np.load(b / "fold_1.npz")["e3d"])
