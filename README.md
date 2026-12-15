@@ -2,8 +2,8 @@
 
 Localization of an RF source from a drone, MUSIC and channel charting on the same data.
 
-Everything is rebuilt from the raw data with `./run_all.sh <scenario> [...] [-- <experiment files>]`; every step is
-skipped when its output is already there.
+Everything is rebuilt from the raw data with the scripts in `slurm/` (section Cluster below, order of the steps in
+docs/tuning.md); every step is skipped when its output is already there.
 
 ## Scenarios
 A scenario is a scene plus a drone trajectory, `<scene>_<trajectory>` (e.g. `plain_circle`, `rural_lawn`), listed
