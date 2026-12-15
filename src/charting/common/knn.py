@@ -6,17 +6,21 @@ nearest fingerprint (Euclidean distance).
 
 Known sources: a share `frac` of the train sources (FRACS, from 1% to all), the same draws as the calibration of the
 charting (calibrate.known_sources, seeds 100 + draw), so kNN at 5% has exactly the known sources of the charting models.
-k: chosen on the val sources for every share (the median 3D error, mean over the draws, smallest over KS).
+k: fixed, K = 5 for every scene, flight, fingerprint and share. It was chosen on the val sources (15 December 2026): over
+all the cases, the k of KS whose median is closest to the best one of each case (9-17% above it on average, 3 equal).
+As a reference the k chosen case by case on the val sources (smallest median, mean over the draws, over KS) is kept
+too, in the files with "kval".
 Test (--test): the database is train + val as for the final models (final.py), the test sources are localized once with
-the k chosen on the val sources.
+K and once with the k chosen on the val sources.
 
     python -m src.charting.common.knn --scenario plain_lawn --waypoints lawn20x20 --pipeline feat      val: grid of k
     python -m src.charting.common.knn --scene plain                     every flight of the scene, both pipelines
     python -m src.charting.common.knn --scene plain --test              the same on the test sources (after the val)
 
 Output in results/knn/<scenario>/<waypoints>/<pipeline>/: val_grid.csv (share, k, median... over the draws),
-choice.json (k per share), eval_val_f<share>.npz and with --test eval_test_f<share>.npz (ids, e3d, e2d, ez per draw,
-as the errors of a network), metrics_<set>.csv (median, p90, p95, rmse, mae per share).
+choice.json (k chosen on the val sources per share), eval_<set>_f<share>.npz with K and eval_<set>_kval_f<share>.npz
+with the chosen k (ids, e3d, e2d, ez per draw, as the errors of a network), metrics_<set>.csv and
+metrics_<set>_kval.csv (k, median, p90, p95, rmse, mae per share); <set> is val or test.
 The distances are computed once between all the query sources and all the train sources, on the GPU when there is one.
 """
 import argparse
@@ -35,6 +39,7 @@ from src.metrics.metrics import STATS, loc_stats
 OUT = ROOT / "results" / "knn"
 FRACS = (0.01, 0.05, 0.10, 0.25, 0.50, 1.0)
 KS = (1, 2, 3, 5, 8, 13, 20, 30)
+K = 5                                                                 # the k of every result (see above)
 DRAWS = 3
 PIPES = ("csi", "feat")
 
@@ -103,28 +108,32 @@ def run(scenario, waypoints, pipeline, test=False, device=None, out=OUT):
     D = distances(d, q, base, device)
     tag = "test" if test else "val"
     choice = json.loads((f / "choice.json").read_text()) if test else {}
-    grid, rows = [], []
+    grid, rows, rows_kval = [], [], []
     for frac in FRACS:
         kns = known(split["train"], has, frac)
-        ks = [choice[f"{frac:g}"]] if test else [k for k in KS if k <= min(len(x) for x in kns)]
-        best = None
+        kmax = min(len(x) for x in kns)
+        ks = sorted({min(K, kmax), choice[f"{frac:g}"]}) if test else sorted({k for k in KS if k <= kmax} | {min(K, kmax)})
+        res = {}
         for k in ks:
             e3, e2, ez = errors(np.stack([localize(D, base, pos, kn, k) for kn in kns]), pos[q])
             st = [loc_stats(x) for x in e3]
             r = dict(frac=frac, k=k, known=int(np.mean([len(x) for x in kns])),
                      **{s: float(np.mean([x[s] for x in st])) for s in STATS})
             grid.append(r)
-            if best is None or r["median"] < best[0]["median"]:
-                best = (r, dict(ids=q, e3d=e3, e2d=e2, ez=ez))
-        np.savez(f / f"eval_{tag}_f{frac:g}.npz", **best[1])
-        rows.append(best[0])
-        choice[f"{frac:g}"] = best[0]["k"]
-        print(f"{scenario} {waypoints} {pipeline} {tag}: {frac:.0%} known ({best[0]['known']}), k {best[0]['k']}: "
-              f"median {best[0]['median']:.2f} m, p95 {best[0]['p95']:.2f} m", flush=True)
+            res[k] = (r, dict(ids=q, e3d=e3, e2d=e2, ez=ez))
+        kv = choice[f"{frac:g}"] if test else min(res, key=lambda k: res[k][0]["median"])
+        choice[f"{frac:g}"] = kv
+        for k, name, out_rows in ((min(K, kmax), "", rows), (kv, "kval_", rows_kval)):
+            np.savez(f / f"eval_{tag}_{name}f{frac:g}.npz", **res[k][1])
+            out_rows.append(res[k][0])
+        print(f"{scenario} {waypoints} {pipeline} {tag}: {frac:.0%} known ({res[min(K, kmax)][0]['known']}), "
+              f"k {min(K, kmax)}: median {res[min(K, kmax)][0]['median']:.2f} m, p95 {res[min(K, kmax)][0]['p95']:.2f} m  "
+              f"(k chosen on val {kv}: {res[kv][0]['median']:.2f} m)", flush=True)
     if not test:
         pd.DataFrame(grid).to_csv(f / "val_grid.csv", index=False)
         (f / "choice.json").write_text(json.dumps(choice, indent=2))
     pd.DataFrame(rows).to_csv(f / f"metrics_{tag}.csv", index=False)
+    pd.DataFrame(rows_kval).to_csv(f / f"metrics_{tag}_kval.csv", index=False)
     del D
     if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
@@ -137,7 +146,7 @@ def main():
     ap.add_argument("--scenario")
     ap.add_argument("--waypoints")
     ap.add_argument("--pipeline", choices=PIPES)
-    ap.add_argument("--test", action="store_true", help="the test sources, with the k chosen on the val sources")
+    ap.add_argument("--test", action="store_true", help="the test sources, with K and with the k chosen on the val sources")
     a = ap.parse_args()
     if a.scene:
         from src.charting.common.final import trajectories
@@ -148,7 +157,7 @@ def main():
         ap.error("--scene, or --scenario with --waypoints")
     for sc, w, p in jobs:
         tag = "test" if a.test else "val"
-        if (OUT / sc / w / p / f"metrics_{tag}.csv").exists():
+        if (OUT / sc / w / p / f"metrics_{tag}_kval.csv").exists():   # written last (before K was fixed: redone)
             print(f"{sc} {w} {p} {tag}: done", flush=True)
             continue
         run(sc, w, p, a.test)

@@ -1,5 +1,5 @@
-"""kNN fingerprinting: the same neighbours as a plain numpy search, the known sources of the charting calibration, the k
-chosen on the val sources and used again on the test sources, the files of the output."""
+"""kNN fingerprinting: the same neighbours as a plain numpy search, the known sources of the charting calibration, the fixed
+K for the results, the k chosen on the val sources kept as a reference and used again on the test sources, the files."""
 import json
 
 import numpy as np
@@ -53,12 +53,16 @@ def test_val_then_test(tmp_path, monkeypatch):
     for frac in knn.FRACS:                                             # the chosen k is the best median on the val sources
         r = g[g.frac == frac]
         assert choice[f"{frac:g}"] == int(r.loc[r["median"].idxmin(), "k"])
+    assert list(pd.read_csv(f / "metrics_val_kval.csv")["k"]) == [choice[f"{x:g}"] for x in knn.FRACS]
+    v = pd.read_csv(f / "metrics_val.csv")                             # the results use K
+    assert (v["k"] == np.minimum(knn.K, v["known"])).all() and np.allclose(v["median"], [g[(g.frac == x) & (g.k == k)]["median"].item() for x, k in zip(knn.FRACS, v["k"])])
     z = np.load(f / "eval_val_f0.05.npz")
     assert z["e3d"].shape[0] == knn.DRAWS and np.array_equal(z["ids"], np.sort(z["ids"]))
     knn.run("x", "lawn20x20", "feat", test=True, out=tmp_path)
-    t = pd.read_csv(f / "metrics_test.csv")
+    assert list(pd.read_csv(f / "metrics_test.csv")["k"]) == list(v["k"])
+    t = pd.read_csv(f / "metrics_test_kval.csv")
     assert list(t["k"]) == [choice[f"{x:g}"] for x in knn.FRACS]
-    assert np.load(f / "eval_test_f1.npz")["e3d"].shape[1] > 0
+    assert np.load(f / "eval_test_f1.npz")["e3d"].shape[1] > 0 and (f / "eval_test_kval_f1.npz").exists()
 
 
 def test_known_are_those_of_the_charting():

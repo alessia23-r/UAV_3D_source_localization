@@ -25,9 +25,12 @@ trained: the database of the known sources is the whole model, so it is computed
 charting (3 draws, the same seeds): at **5%** kNN has exactly the known sources of the charting models, at **100%** it
 has every position as the supervised reference.
 
-**k.** Chosen on the val sources for every share, the smallest median 3D error (mean over the draws) among
-1, 2, 3, 5, 8, 13, 20, 30. The test sources are localized once, with that k, the database being train + val as for
-the final models.
+**k.** Fixed, **k = 5** everywhere. It was chosen on the val sources: among 1, 2, 3, 5, 8, 13, 20, 30 it is the value whose
+median stays closest to the best one of every case (scene, flight, fingerprint, share), 9-17% above it on average,
+with k = 3 almost equal. A fixed k is a design choice: the classical value of the first fingerprinting systems, while
+reviews of kNN tune k on every dataset. So the k chosen case by case on the val sources (`k val`) is kept next to it as
+a reference, to show how much the fixed k costs. The test sources are localized once with each, the database being
+train + val as for the final models.
 
 **Sections**
 1. Val sources: the error against the share of known sources, and the k chosen.
@@ -71,8 +74,13 @@ def metrics(sc, wp, pipe, tag):
     return pd.read_csv(f) if f.exists() else None
 
 
-def knn_errors(sc, wp, pipe, tag, frac):
-    z = np.load(KNN / sc / wp / pipe / f"eval_{tag}_f{frac:g}.npz")
+def metrics_kval(sc, wp, pipe, tag):
+    f = KNN / sc / wp / pipe / f"metrics_{tag}_kval.csv"
+    return pd.read_csv(f) if f.exists() else None
+
+
+def knn_errors(sc, wp, pipe, tag, frac, kval=False):
+    z = np.load(KNN / sc / wp / pipe / f"eval_{tag}_{'kval_' if kval else ''}f{frac:g}.npz")
     return pd.Series(z["e3d"].mean(0), index=z["ids"])
 
 
@@ -89,8 +97,7 @@ print(f"kNN on the serpentine: {', '.join(SCENARIOS) or 'nothing yet'}; val {'ye
     ("md", r"""
 ## 1. Val sources
 **What it shows.** The median 3D error of kNN on the val sources against the share of known sources (logarithmic
-axis), on the serpentine of every scene (colour) with the two fingerprints (solid `feat`, dashed `csi`), each point
-with the k chosen there.
+axis), on the serpentine of every scene (colour) with the two fingerprints (solid `feat`, dashed `csi`), with k = 5.
 
 **How to read it.** The curve says how many known sources kNN needs: the charting models use 5% (dotted line), the
 supervised reference all of them. A curve that is still falling at 100% would want more known sources.
@@ -109,20 +116,24 @@ ax.set_ylim(bottom=0); ax.grid(True, alpha=0.3); ax.legend(fontsize=8, ncol=2)
 plt.tight_layout(); fig.savefig(OUT / "1_val_by_share.png", dpi=150, facecolor="white", bbox_inches="tight"); plt.show()
 """)),
     ("md", r"""
-**Table.** For every scene and fingerprint: the share of known sources, their number, the k chosen and the statistics
-of the 3D error on the val sources.
+**Table.** For every scene and fingerprint: the share of known sources, their number, the statistics of the 3D error on
+the val sources with k = 5, then the k chosen case by case on the val sources and its median (`k val`, `median k val`).
 """),
     ("code", when("VAL", "no kNN on the val sources yet", r"""
 T = pd.concat([metrics(sc, MAIN, p, "val").assign(scene=sc.split("_")[0], fingerprint=p) for sc in SCENARIOS for p in ("csi", "feat")
                if metrics(sc, MAIN, p, "val") is not None])
-T = T[["scene", "fingerprint", "frac", "known", "k", "median", "p90", "p95", "rmse", "mae"]]
+V = pd.concat([metrics_kval(sc, MAIN, p, "val").assign(scene=sc.split("_")[0], fingerprint=p) for sc in SCENARIOS for p in ("csi", "feat")
+               if metrics_kval(sc, MAIN, p, "val") is not None])
+V = V.rename(columns={"k": "k val", "median": "median k val"})[["scene", "fingerprint", "frac", "k val", "median k val"]]
+T = T[["scene", "fingerprint", "frac", "known", "k", "median", "p90", "p95", "rmse", "mae"]].merge(V, on=["scene", "fingerprint", "frac"])
 T.to_csv(OUT / "1_val.csv", index=False)
-display(T.style.format({"frac": "{:.0%}", "median": "{:.2f}", "p90": "{:.2f}", "p95": "{:.2f}", "rmse": "{:.2f}", "mae": "{:.2f}"}).hide(axis="index"))
+display(T.style.format({"frac": "{:.0%}", "median": "{:.2f}", "p90": "{:.2f}", "p95": "{:.2f}", "rmse": "{:.2f}", "mae": "{:.2f}",
+                        "median k val": "{:.2f}"}).hide(axis="index"))
 """)),
     ("md", r"""
 ## 2. Test sources
-**What it shows.** The same curve on the test sources (database: train + val sources), with the k chosen on the val
-sources and the 95% interval of the median.
+**What it shows.** The same curve on the test sources (database: train + val sources), with k = 5 and the 95% interval
+of the median.
 """),
     ("code", when("TEST", "no kNN on the test sources yet (after the final models: sbatch slurm/knn.sh <scene> --test)", r"""
 fig, ax = plt.subplots(figsize=(8, 4.6))
@@ -145,8 +156,9 @@ plt.tight_layout(); fig.savefig(OUT / "2_test_by_share.png", dpi=150, facecolor=
 at 5% with the same fingerprint (`csi` models against kNN `csi`, `feat` against `feat`), and the supervised reference
 (all positions) against kNN at 100%. Paired on the same test sources.
 
-**How to read it.** `difference` is the median of the network minus that of kNN: negative and **better** means the
-network localizes better than the classical method with the same information.
+**How to read it.** `difference` is the median of the network minus that of kNN with k = 5: negative and **better** means
+the network localizes better than the classical method with the same information. `knn k val` is the median of kNN with
+the k chosen on the val sources, the stronger reference.
 """),
     ("code", when("TEST", "no kNN on the test sources yet", r"""
 R = final_runs()
@@ -158,13 +170,15 @@ for _, r in R.iterrows():
     if metrics(r["scenario"], r["waypoints"], pipe, "test") is None:
         continue
     e, k = errors(r["folder"]), knn_errors(r["scenario"], r["waypoints"], pipe, "test", frac)
+    kv = knn_errors(r["scenario"], r["waypoints"], pipe, "test", frac, kval=True)
     dm, a, b, v = versus(e, k)
     rows.append(dict(scene=r["scene"], scenario=r["scenario"], flight=r["waypoints"], model=r["model"], known=f"{frac:.0%}",
-                     network=np.median(e), knn=np.median(k), difference=dm, ci=f"[{a:+.2f}, {b:+.2f}]", verdict=v))
+                     network=np.median(e), knn=np.median(k), difference=dm, ci=f"[{a:+.2f}, {b:+.2f}]", verdict=v,
+                     **{"knn k val": np.median(kv)}))
 C = pd.DataFrame(rows)
 if len(C):
     C.to_csv(OUT / "3_networks_vs_knn.csv", index=False)
-    display(C.style.format({"network": "{:.2f}", "knn": "{:.2f}", "difference": "{:+.2f}"}).hide(axis="index"))
+    display(C.style.format({"network": "{:.2f}", "knn": "{:.2f}", "difference": "{:+.2f}", "knn k val": "{:.2f}"}).hide(axis="index"))
 else:
     print("no final model on a flight with kNN yet")
 """)),
