@@ -12,6 +12,7 @@ these files explain the reasons and the details behind it.
 | [tuning.md](tuning.md) | Tuning, cross validation, every model on every flight, complexity and profiler, the choice, the final models, kNN and the centroid |
 | [power.md](power.md) | The side study on sources that transmit at another power |
 | [cara.md](cara.md) | Running on the CARA cluster, and the memory problems we met on the way |
+| [code.md](code.md) | What every module does, folder by folder |
 | [tests.md](tests.md) | What every test file checks |
 | [folders.md](folders.md) | What every folder of the repository holds |
 
