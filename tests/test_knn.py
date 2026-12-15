@@ -42,7 +42,7 @@ def test_same_as_numpy(monkeypatch):
 
 
 def test_val_then_test(tmp_path, monkeypatch):
-    fake(monkeypatch)
+    _, mask, pos, split = fake(monkeypatch)
     with pytest.raises(SystemExit):
         knn.run("x", "lawn20x20", "feat", test=True, out=tmp_path)    # k comes from the val sources
     m = knn.run("x", "lawn20x20", "feat", out=tmp_path)
@@ -63,6 +63,10 @@ def test_val_then_test(tmp_path, monkeypatch):
     t = pd.read_csv(f / "metrics_test_kval.csv")
     assert list(t["k"]) == [choice[f"{x:g}"] for x in knn.FRACS]
     assert np.load(f / "eval_test_f1.npz")["e3d"].shape[1] > 0 and (f / "eval_test_kval_f1.npz").exists()
+    c = np.load(f / "eval_val_centroid_f0.05.npz")                     # every source at the mean of the known sources
+    kn = knn.known(split["train"], mask.any(1), 0.05)
+    assert np.allclose(c["e3d"][0], np.linalg.norm(pos[c["ids"]] - pos[kn[0]].mean(0), axis=1))
+    assert len(pd.read_csv(f / "metrics_val_centroid.csv")) == len(knn.FRACS) and (f / "metrics_test_centroid.csv").exists()
 
 
 def test_known_are_those_of_the_charting():

@@ -12,6 +12,8 @@ As a reference the k chosen case by case on the val sources (smallest median, me
 too, in the files with "kval".
 Test (--test): the database is train + val as for the final models (final.py), the test sources are localized once with
 K and once with the k chosen on the val sources.
+Centroid: the trivial reference that does not look at the signal, every source placed at the mean position of the
+known sources (the same draws). A kNN close to it does not use the information of its fingerprint.
 
     python -m src.charting.common.knn --scenario plain_lawn --waypoints lawn20x20 --pipeline feat      val: grid of k
     python -m src.charting.common.knn --scene plain                     every flight of the scene, both pipelines
@@ -20,7 +22,8 @@ K and once with the k chosen on the val sources.
 Output in results/knn/<scenario>/<waypoints>/<pipeline>/: val_grid.csv (share, k, median... over the draws),
 choice.json (k chosen on the val sources per share), eval_<set>_f<share>.npz with K and eval_<set>_kval_f<share>.npz
 with the chosen k (ids, e3d, e2d, ez per draw, as the errors of a network), metrics_<set>.csv and
-metrics_<set>_kval.csv (k, median, p90, p95, rmse, mae per share); <set> is val or test.
+metrics_<set>_kval.csv (k, median, p90, p95, rmse, mae per share), eval_<set>_centroid_f<share>.npz and
+metrics_<set>_centroid.csv for the centroid; <set> is val or test.
 The distances are computed once between all the query sources and all the train sources, on the GPU when there is one.
 """
 import argparse
@@ -108,7 +111,7 @@ def run(scenario, waypoints, pipeline, test=False, device=None, out=OUT):
     D = distances(d, q, base, device)
     tag = "test" if test else "val"
     choice = json.loads((f / "choice.json").read_text()) if test else {}
-    grid, rows, rows_kval = [], [], []
+    grid, rows, rows_kval, rows_cen = [], [], [], []
     for frac in FRACS:
         kns = known(split["train"], has, frac)
         kmax = min(len(x) for x in kns)
@@ -126,14 +129,19 @@ def run(scenario, waypoints, pipeline, test=False, device=None, out=OUT):
         for k, name, out_rows in ((min(K, kmax), "", rows), (kv, "kval_", rows_kval)):
             np.savez(f / f"eval_{tag}_{name}f{frac:g}.npz", **res[k][1])
             out_rows.append(res[k][0])
+        e3, e2, ez = errors(np.stack([np.broadcast_to(pos[kn].mean(0), (len(q), 3)) for kn in kns]), pos[q])
+        st = [loc_stats(x) for x in e3]
+        rows_cen.append(dict(frac=frac, known=res[min(K, kmax)][0]["known"], **{s: float(np.mean([x[s] for x in st])) for s in STATS}))
+        np.savez(f / f"eval_{tag}_centroid_f{frac:g}.npz", ids=q, e3d=e3, e2d=e2, ez=ez)
         print(f"{scenario} {waypoints} {pipeline} {tag}: {frac:.0%} known ({res[min(K, kmax)][0]['known']}), "
               f"k {min(K, kmax)}: median {res[min(K, kmax)][0]['median']:.2f} m, p95 {res[min(K, kmax)][0]['p95']:.2f} m  "
-              f"(k chosen on val {kv}: {res[kv][0]['median']:.2f} m)", flush=True)
+              f"(k chosen on val {kv}: {res[kv][0]['median']:.2f} m; centroid {rows_cen[-1]['median']:.2f} m)", flush=True)
     if not test:
         pd.DataFrame(grid).to_csv(f / "val_grid.csv", index=False)
         (f / "choice.json").write_text(json.dumps(choice, indent=2))
     pd.DataFrame(rows).to_csv(f / f"metrics_{tag}.csv", index=False)
     pd.DataFrame(rows_kval).to_csv(f / f"metrics_{tag}_kval.csv", index=False)
+    pd.DataFrame(rows_cen).to_csv(f / f"metrics_{tag}_centroid.csv", index=False)
     del D
     if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
@@ -157,7 +165,7 @@ def main():
         ap.error("--scene, or --scenario with --waypoints")
     for sc, w, p in jobs:
         tag = "test" if a.test else "val"
-        if (OUT / sc / w / p / f"metrics_{tag}_kval.csv").exists():   # written last (before K was fixed: redone)
+        if (OUT / sc / w / p / f"metrics_{tag}_centroid.csv").exists():   # written last (before the centroid: redone)
             print(f"{sc} {w} {p} {tag}: done", flush=True)
             continue
         run(sc, w, p, a.test)

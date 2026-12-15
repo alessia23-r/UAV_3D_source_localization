@@ -69,8 +69,8 @@ COL = dict(plain_lawn="C0", rural_lawn="C2", urbandlr_lawn="C3")
 LS = dict(csi="--", feat="-")
 
 
-def metrics(sc, wp, pipe, tag):
-    f = KNN / sc / wp / pipe / f"metrics_{tag}.csv"
+def metrics(sc, wp, pipe, tag, kind=""):
+    f = KNN / sc / wp / pipe / f"metrics_{tag}{'_' + kind if kind else ''}.csv"
     return pd.read_csv(f) if f.exists() else None
 
 
@@ -157,14 +157,20 @@ plt.tight_layout(); fig.savefig(OUT / "2_val_by_share.png", dpi=150, facecolor="
 """)),
     ("md", r"""
 **Table.** For every scene and fingerprint: the share of known sources, their number and the statistics of the 3D error
-on the val sources with k = 5.
+on the val sources with k = 5, then `centroid`: the median of the trivial reference that does not look at the signal,
+every source at the mean position of the known sources. A kNN close to it does not use its fingerprint.
 """),
     ("code", when("VAL", "no kNN on the val sources yet", r"""
 T = pd.concat([metrics(sc, MAIN, p, "val").assign(scene=sc.split("_")[0], fingerprint=p) for sc in SCENARIOS for p in ("csi", "feat")
                if metrics(sc, MAIN, p, "val") is not None])
 T = T[["scene", "fingerprint", "frac", "known", "k", "median", "p90", "p95", "rmse", "mae"]]
+C0 = pd.concat([metrics(sc, MAIN, p, "val", "centroid").assign(scene=sc.split("_")[0], fingerprint=p) for sc in SCENARIOS for p in ("csi", "feat")
+                if metrics(sc, MAIN, p, "val", "centroid") is not None])
+if len(C0):
+    T = T.merge(C0.rename(columns={"median": "centroid"})[["scene", "fingerprint", "frac", "centroid"]], on=["scene", "fingerprint", "frac"], how="left")
 T.to_csv(OUT / "2_val.csv", index=False)
-display(T.style.format({"frac": "{:.0%}", "median": "{:.2f}", "p90": "{:.2f}", "p95": "{:.2f}", "rmse": "{:.2f}", "mae": "{:.2f}"}).hide(axis="index"))
+display(T.style.format({"frac": "{:.0%}", "median": "{:.2f}", "p90": "{:.2f}", "p95": "{:.2f}", "rmse": "{:.2f}", "mae": "{:.2f}", "centroid": "{:.2f}"},
+                       na_rep="").hide(axis="index"))
 """)),
     ("md", r"""
 ## 3. Test sources
@@ -193,7 +199,8 @@ at 5% with the same fingerprint (`csi` models against kNN `csi`, `feat` against 
 (all positions) against kNN at 100%. Paired on the same test sources.
 
 **How to read it.** `difference` is the median of the network minus that of kNN with k = 5: negative and **better** means
-the network localizes better than the classical method with the same information.
+the network localizes better than the classical method with the same information. `centroid`: the median of every source
+placed at the mean position of the same known sources, the floor of a method that does not use the signal.
 """),
     ("code", when("TEST", "no kNN on the test sources yet", r"""
 R = final_runs()
@@ -206,12 +213,14 @@ for _, r in R.iterrows():
         continue
     e, k = errors(r["folder"]), knn_errors(r["scenario"], r["waypoints"], pipe, "test", frac)
     dm, a, b, v = versus(e, k)
+    c = KNN / r["scenario"] / r["waypoints"] / pipe / f"eval_test_centroid_f{frac:g}.npz"
     rows.append(dict(scene=r["scene"], scenario=r["scenario"], flight=r["waypoints"], model=r["model"], known=f"{frac:.0%}",
-                     network=np.median(e), knn=np.median(k), difference=dm, ci=f"[{a:+.2f}, {b:+.2f}]", verdict=v))
+                     network=np.median(e), knn=np.median(k), difference=dm, ci=f"[{a:+.2f}, {b:+.2f}]", verdict=v,
+                     centroid=np.median(np.load(c)["e3d"].mean(0)) if c.exists() else np.nan))
 C = pd.DataFrame(rows)
 if len(C):
     C.to_csv(OUT / "4_networks_vs_knn.csv", index=False)
-    display(C.style.format({"network": "{:.2f}", "knn": "{:.2f}", "difference": "{:+.2f}"}).hide(axis="index"))
+    display(C.style.format({"network": "{:.2f}", "knn": "{:.2f}", "difference": "{:+.2f}", "centroid": "{:.2f}"}, na_rep="").hide(axis="index"))
 else:
     print("no final model on a flight with kNN yet")
 """)),
