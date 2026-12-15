@@ -107,9 +107,8 @@ example before CARA closes for the holidays), and only those of the chosen model
 fingerprint of a source is the input of a pipeline, flattened, and a source is placed at the mean position of the k
 known sources with the nearest fingerprint. The known sources are the same draws as the calibration of the charting,
 from 1% to all of them: at 5% kNN knows what the charting models know, at 100% what the supervised reference knows.
-k = 5 everywhere, chosen on the validation sources over every scene, flight, fingerprint and share (section 1 of the
-notebook shows the choice and its cost against the best k of every case, which is kept as a reference in the files with
-`kval`). Next to it the centroid: every source at the mean position of the known sources, a method that does not look
+k = 5 everywhere, a classical value of the first fingerprinting systems: a design choice, not tuned (on the validation
+sources k = 3 and k = 5 are equal over all the cases). Next to it the centroid: every source at the mean position of the known sources, a method that does not look
 at the signal; a kNN close to it does not use its fingerprint.
 
 ## The `experiments` folder

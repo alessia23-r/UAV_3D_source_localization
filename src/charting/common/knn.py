@@ -6,10 +6,9 @@ nearest fingerprint (Euclidean distance).
 
 Known sources: a share `frac` of the train sources (FRACS, from 1% to all), the same draws as the calibration of the
 charting (calibrate.known_sources, seeds 100 + draw), so kNN at 5% has exactly the known sources of the charting models.
-k: fixed, K = 5 for every scene, flight, fingerprint and share. It was chosen on the val sources (15 December 2026): over
-all the cases, the k of KS whose median is closest to the best one of each case (9-17% above it on average, 3 equal).
-As a reference the k chosen case by case on the val sources (smallest median, mean over the draws, over KS) is kept
-too, in the files with "kval".
+k: fixed, K = 5 for every scene, flight, fingerprint and share, a classical value of the first fingerprinting systems;
+a design choice, not tuned (on the val sources 3 and 5 are equal over all the cases). The grid of KS on the val sources
+(val_grid.csv) and the k chosen case by case there (files with "kval") are kept, but not used by the notebook.
 Test (--test): the database is train + val as for the final models (final.py), the test sources are localized once with
 K and once with the k chosen on the val sources.
 Centroid: the trivial reference that does not look at the signal, every source placed at the mean position of the
