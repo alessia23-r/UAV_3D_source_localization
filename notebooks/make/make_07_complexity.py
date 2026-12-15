@@ -25,6 +25,7 @@ How much network is needed. The complexity of a model is measured in three ways 
    everything else unchanged, so only the size changes. The hyperparameters were chosen for size 1, which is therefore a little favoured.
 2. **How small a network can be** without losing accuracy (paired bootstrap against size 1).
 3. **All the completed trials of the tuning**: here the other hyperparameters change too, so it shows what was found, not the effect of the size.
+4. **Where the time goes**: the PyTorch profiler on the best trial of every study (`complexity.profile`, written by `slurm/complexity.sh`).
 
 Errors on the validation sources; the small calibration network (chart to x, y, z) is not counted. Everything is read from `results/optuna/` at every
 *Run All*, what is not there yet is skipped. Figures and tables are saved in `results/report/complexity/`.
@@ -73,6 +74,7 @@ TRIALS = pd.DataFrame([row(f.parent, scenario=f.parents[2].name, pipeline=f.pare
                        for f in sorted(DIR.glob("*/*/trial_*/metrics.json"))])
 SCEN = sorted(set(TRIALS["scenario"])) if len(TRIALS) else []
 HAS = len(SIZES) > 0 and (SIZES["size"] != 1).any()
+PROF = [f for f in best_folders(root=DIR) if (f / "profile" / "summary.json").exists()]
 
 
 def save(fig, name):
@@ -181,6 +183,32 @@ T4 = pd.concat([front(TRIALS[TRIALS["scenario"] == sc], "GFLOP_max") for sc in S
 T4.to_csv(OUT / "pareto_gflop.csv", index=False)
 print("trials on the Pareto front of error and operations")
 display(T4.style.format(precision=2, na_rep="").hide(axis="index"))
+""")),
+    ("md", r"""
+## 4. Where the time goes
+The PyTorch profiler on the best trial of every study, with its own hyperparameters: 4 training steps recorded after 4 of warm up, then the placement of
+one source with every waypoint usable (20 times). Times per step:
+- `step`: wall time of a step; `GPU busy`: time in which at least one GPU kernel or copy runs, and its share of the step (below 1: the GPU waits for the
+  CPU, for example to launch the operations);
+- `forward` of every part of the network (`rows`: the encoder of the waypoints, `head`, `fusion` in feat), timed on the GPU; in training the rest of the
+  step is the backward pass and the optimiser, not split by part;
+- `memory`: peak of the GPU memory.
+
+The traces are in `<trial>/profile/tb/`: `tensorboard --logdir <that folder>`, or drag a `.pt.trace.json` file on ui.perfetto.dev. The 30 heaviest
+operations are in `train.txt` and `infer.txt` of the same folder.
+"""),
+    ("code", when("PROF", "no profile yet (sbatch slurm/complexity.sh <scenario> ..., after the choice)", r"""
+rows = []
+for f in PROF:
+    s = json.loads((f / "profile" / "summary.json").read_text())
+    for phase in ("train", "infer"):
+        x = s[phase]
+        rows.append(dict(scenario=f.parent.parent.name, model=f.parent.name.replace("_", " "), phase=phase, step_ms=x["step_ms"],
+                         gpu_busy_ms=x["gpu_busy_ms"], gpu_busy=x["gpu_busy"], **{f"forward_{k}_ms": v for k, v in x["parts_ms"].items()},
+                         memory_GB=x["mem_gb"]))
+T5 = pd.DataFrame(rows)
+T5.to_csv(OUT / "profile.csv", index=False)
+display(T5.style.format(precision=2, na_rep="").format("{:.0%}", subset=["gpu_busy"]).hide(axis="index"))
 """)),
 ]
 
