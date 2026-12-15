@@ -69,6 +69,7 @@ is already done.
 
 Each notebook is written by its generator in `notebooks/make/` (`python notebooks/make/make_03_music.py`): edit the
 generator, never the notebook. In order: `00_scenes`, `01_threshold`, `02_received`, `03_music`, `04_chart_maps`,
-`05_tuning`, `06_validation`, `07_complexity`, `08_results`; the side study of the power for now only as
-`preliminary/preliminary_power`. The figures and
+`05_tuning`, `06_validation`, `07_complexity`, `08_results`, `09_knn` (kNN fingerprinting, the classical reference
+without a network: `src/charting/common/knn.py`, `slurm/knn.sh <scene>` then `--test`), `10_power` (for now only the
+title: the definitive study of the transmit power; the trial is `preliminary/preliminary_power`). The figures and
 tables go to `results/report/` or `results/scenes/`.
