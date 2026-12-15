@@ -69,15 +69,20 @@ def test_study(tmp_path, monkeypatch):
     PW.main("x", "feat", "gru", device="cpu", separate=False)
     out = tmp_path / "results" / "power" / "x" / "feat_gru"
     t = pd.read_csv(out / "summary.csv")
-    n = len(PW.CONDS) * (len(PW.NETS) + 2) + len(PW.EXTRA)                # the sweep: P20 only
+    n = len(PW.CONDS) * (len(PW.NETS) + 2) + len(PW.EXTRA) * len(PW.RANGE_NETS)   # the sweep: P10 and P20
     assert len(t) == n and set(t["way"]) == set(PW.NETS) | {"ens_true", "ens_est"}
-    assert set(t[t.way == "P20"]["condition"]) == set(PW.CONDS) | set(PW.EXTRA) and set(PW.EXTRA) & set(t[t.way == "P10"]["condition"]) == set()
+    for n in PW.RANGE_NETS:
+        assert set(t[t.way == n]["condition"]) == set(PW.CONDS) | set(PW.EXTRA)
+    assert set(PW.EXTRA) & set(t[t.way == "P30"]["condition"]) == set()
     for c in PW.CONDS:
         z = np.load(out / f"power_{c}.npz")
         ens = np.load(out / f"eval_ens_true_on_{c}.npz")
         for i in range(len(z["ids"])):
-            one = np.load(out / f"eval_P{PW.POWERS[z['true'][i]]:g}_on_{c}.npz")
+            one = np.load(out / f"eval_P{PW.POWERS[z['true'][i]]:g}_ens_on_{c}.npz")
             assert np.array_equal(ens["e3d"][:, i], one["e3d"][:, i])
+    for x in PW.EXPERTS:                                               # at its own power the expert is calibrated as alone
+        a, b = np.load(out / f"eval_{x}_ens_on_{x}.npz"), np.load(out / f"eval_{x}_on_{x}.npz")
+        assert np.array_equal(a["ids"], b["ids"]) and a["e3d"].shape == b["e3d"].shape
     acc = t[t.way == "ens_est"].set_index("condition")["class_accuracy"]
     assert (acc > 0.9).all()                                           # the SNR classes are far apart here
     before = {f.name: f.stat().st_mtime for f in out.glob("eval_P*")}

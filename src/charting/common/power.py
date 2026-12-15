@@ -1,7 +1,9 @@
 """
 Sources at different transmit powers: does a network trained at one power localize sources at another one, and what
 helps? Quick study on one scenario and one network (the default config of the tuning, no tuning), on the val sources
-(the test sources are never used here). Notebook: notebooks/power_test.ipynb.
+(the test sources are never used here). Notebook of the trial with the default config:
+notebooks/preliminary/preliminary_power.ipynb (run with --root old/preliminary/results/power); the definitive study,
+with the model chosen after the tuning, will get its own notebook.
 
 Received files of the other powers first (the ray tracing does not change: the source transmits at another power, the
 noise of the receiver is the same), for every power in SWEEP (slurm/power.sh does all of this):
@@ -18,17 +20,21 @@ Trained networks (same config, same seed, only the input changes):
 Test conditions, every val source:
     P0 ... P30      at that power (known sources of the calibration too)
     mix             at one of the powers drawn at random (seed 1, not the draw of the training)
-Range of the network trained at 20 dBm: P20 also on every power of SWEEP (steps of 2 to 5 dB).
+Range of the networks in RANGE_NETS (P10, P20): also on every power of SWEEP (steps of 2 to 5 dB).
 Ways to localize, in every condition:
-    each network alone; ens_true: the network of the true power of the source; ens_est: the network of the power
-    estimated at the receiver from the largest SNR among the usable waypoints of the source (the nearest power class:
-    median of that SNR over the train sources of each power).
+    each network alone, calibrated with the known sources at the power of the condition;
+    the ensemble of P0 ... P30: every expert calibrated with the known sources transmitting at its own power (the same
+    known sources for all, those heard at every power of POWERS), and every source localized by one expert:
+    ens_true the expert of the true power of the source, ens_est the expert of the power estimated at the receiver
+    from the largest SNR among the usable waypoints of the source (the nearest power class: median of that SNR over
+    the train sources of each power).
 Memory: every network (its training and all its evaluations) runs in a process of its own (--net), started by main
 one after the other, so whatever the GPU keeps from one network is given back when its process ends; inside it the
 memory is freed after every evaluation and written to the log (on the spark one process for everything grew to about
 100 GB in 14 hours).
-Output in results/power/<scenario>/<pipeline>_<head>/:
+Output in results/power/<scenario>/<pipeline>_<head>/ (--root: another folder instead of results/power):
     config.json, train_<net>/ (model.pt, log.txt, info.json), eval_<net>_on_<cond>.npz (ids, e3d, e2d, ez per draw),
+    eval_<expert>_ens_on_<cond>.npz (the same, expert calibrated at its own power), eval_ens_true/ens_est_on_<cond>.npz,
     classes.json (SNR medians per class), power_<cond>.npz (ids, true and estimated class), summary.csv
 Run the same command again: what is done is not done again.
 """
@@ -37,6 +43,7 @@ import gc
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -51,7 +58,9 @@ from src.metrics.metrics import STATS, loc_stats
 POWERS = (0.0, 10.0, 20.0, 30.0)
 NETS = tuple(f"P{p:g}" for p in POWERS) + ("mix",)
 CONDS = NETS
-SWEEP = (0.0, 5.0, 10.0, 14.0, 17.0, 20.0, 23.0, 26.0, 30.0)                 # P20 only: the range it covers
+SWEEP = (0.0, 5.0, 10.0, 14.0, 17.0, 20.0, 23.0, 26.0, 30.0)                 # the range of RANGE_NETS
+RANGE_NETS = ("P10", "P20")
+EXPERTS = tuple(f"P{p:g}" for p in POWERS)                                # the ensemble
 EXTRA = tuple(f"P{p:g}" for p in SWEEP if f"P{p:g}" not in CONDS)
 SEED_TRAIN, SEED_TEST = 0, 1
 
@@ -118,6 +127,44 @@ def evaluate(out, scenario, cfg, net_name, net, mu, sd, cond, device):
     return err
 
 
+def heard_everywhere(scenario, cfg):
+    """Sources heard (at least one usable kept waypoint) at every power of POWERS: the pool of the known sources of the
+    ensemble, so that every expert is calibrated with the same sources."""
+    rec = load_received(scenario)
+    keep = select(rec["q"], cfg["waypoints"], scenario)
+    return np.all([load_received(scenario, p_tx_dbm=p)["mask"][:, keep].any(1) for p in POWERS], axis=0)
+
+
+def chart_of(scenario, cfg, net, mu, sd, cond, device):
+    d = data(scenario, cfg, cond, SEED_TEST)
+    Xg = T.inputs(d["X"], d["mask"], mu, sd, device, d["cols"], scale=d["scale"])
+    Z = T.chart(net, Xg, torch.from_numpy(d["mask"]).float().to(device))
+    del Xg
+    free(device)
+    return Z, d
+
+
+def evaluate_expert(out, scenario, cfg, net_name, net, mu, sd, cond, device, common):
+    """An expert of the ensemble on the val sources of a condition, calibrated with the known sources (from `common`)
+    transmitting at its own power: the chart of the train sources comes from its own power, that of the val sources
+    from the condition (saved, read back if there)."""
+    f = out / f"eval_{net_name}_ens_on_{cond}.npz"
+    if f.exists():
+        return dict(np.load(f))
+    Zq, d = chart_of(scenario, cfg, net, mu, sd, cond, device)
+    Zc, dc = chart_of(scenario, cfg, net, mu, sd, net_name, device) if cond != net_name else (Zq, d)
+    tr = d["split"]["train"]
+    Z = Zq.copy()
+    Z[tr] = Zc[tr]
+    heard = d["mask"].any(1).copy()
+    heard[tr] = common[tr]
+    _, err = T.evaluate(Z, d["pos"], d["split"], heard[:, None], cfg, device)
+    np.savez(f, **err)
+    del Zq, Zc, d, dc
+    free(device)
+    return err
+
+
 def free(device):
     gc.collect()
     if str(device).startswith("cuda"):
@@ -125,11 +172,12 @@ def free(device):
 
 
 def conds_of(n):
-    return CONDS + (EXTRA if n == "P20" else ())
+    return CONDS + (EXTRA if n in RANGE_NETS else ())
 
 
 def done(out, n):
-    return all((out / f"eval_{n}_on_{c}.npz").exists() for c in conds_of(n))
+    return all((out / f"eval_{n}_on_{c}.npz").exists() for c in conds_of(n)) and \
+        (n not in EXPERTS or all((out / f"eval_{n}_ens_on_{c}.npz").exists() for c in CONDS))
 
 
 def run_net(out, scenario, cfg, n, device):
@@ -140,6 +188,12 @@ def run_net(out, scenario, cfg, n, device):
     for c in conds_of(n):
         err = evaluate(out, scenario, cfg, n, net, mu, sd, c, device)
         print(f"{n} on {c}: median {stats(err['e3d'])['median']:.2f} m; {memory()}", flush=True)
+    if n in EXPERTS:
+        common = heard_everywhere(scenario, cfg)
+        for c in CONDS:
+            err = evaluate_expert(out, scenario, cfg, n, net, mu, sd, c, device, common)
+            print(f"{n} as expert (calibrated at its own power) on {c}: median {stats(err['e3d'])['median']:.2f} m; "
+                  f"{memory()}", flush=True)
     del net
     free(device)
 
@@ -150,20 +204,20 @@ def stats(e3d):
     return {k: float(np.mean([s[k] for s in st])) for k in STATS}
 
 
-def setup(scenario, pipeline, head, steps):
+def setup(scenario, pipeline, head, steps, root=None):
     cfg = config(json.loads(TUNING.read_text()), scenario, pipeline, head, {})
     if steps:
         cfg["train"]["steps"] = steps
-    out = ROOT / "results" / "power" / scenario / f"{pipeline}_{head}"
+    out = (Path(root) if root else ROOT / "results" / "power") / scenario / f"{pipeline}_{head}"
     out.mkdir(parents=True, exist_ok=True)
     return cfg, out
 
 
-def main(scenario, pipeline, head, steps=None, device=None, separate=True):
+def main(scenario, pipeline, head, steps=None, device=None, separate=True, root=None):
     """separate: every network in a process of its own (the memory of the GPU is given back after each one); False
     runs them in this process (tests)."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    cfg, out = setup(scenario, pipeline, head, steps)
+    cfg, out = setup(scenario, pipeline, head, steps, root)
     f = out / "config.json"
     rules = dict(cfg, powers=POWERS, nets=NETS, conds=CONDS, sweep=SWEEP, seed_train=SEED_TRAIN, seed_test=SEED_TEST)
     if f.exists() and json.loads(f.read_text()) != json.loads(json.dumps(rules)):
@@ -185,7 +239,7 @@ def main(scenario, pipeline, head, steps=None, device=None, separate=True):
             continue
         if separate:
             cmd = [sys.executable, "-m", "src.charting.common.power", "--scenario", scenario, "--pipeline", pipeline,
-                   "--head", head, "--net", n] + (["--steps", str(steps)] if steps else [])
+                   "--head", head, "--net", n] + (["--steps", str(steps)] if steps else []) + (["--root", str(root)] if root else [])
             subprocess.run(cmd, check=True)
         else:
             run_net(out, scenario, cfg, n, device)
@@ -197,7 +251,9 @@ def main(scenario, pipeline, head, steps=None, device=None, separate=True):
         ids = E[("P20", c)]["ids"]
         np.savez(out / f"power_{c}.npz", ids=ids, true=true[ids], est=est[ids], max_snr=snr[ids])
         for way, pick in [("ens_true", true[ids]), ("ens_est", est[ids])]:
-            e = {k: np.stack([E[(f"P{POWERS[i]:g}", c)][k] for i in range(len(POWERS))]) for k in ("e3d", "e2d", "ez")}
+            ex = [dict(np.load(out / f"eval_{x}_ens_on_{c}.npz")) for x in EXPERTS]
+            assert all(np.array_equal(x["ids"], ids) for x in ex), "the experts must see the same val sources"
+            e = {k: np.stack([x[k] for x in ex]) for k in ("e3d", "e2d", "ez")}
             E[(way, c)] = dict(ids=ids, **{k: v[pick, :, np.arange(len(ids))].T for k, v in e.items()})
             np.savez(out / f"eval_{way}_on_{c}.npz", **E[(way, c)])
         for way in list(NETS) + ["ens_true", "ens_est"]:
@@ -206,9 +262,9 @@ def main(scenario, pipeline, head, steps=None, device=None, separate=True):
                              median_2d=float(np.mean(np.median(r["e2d"], axis=1))),
                              median_vert=float(np.mean(np.median(r["ez"], axis=1))),
                              class_accuracy=float((est[ids] == true[ids]).mean()) if way == "ens_est" else np.nan))
-    for c in EXTRA:
-        r = E[("P20", c)]
-        rows.append(dict(condition=c, way="P20", n=len(r["ids"]), **stats(r["e3d"]),
+    for n, c in [(n, c) for n in RANGE_NETS for c in EXTRA]:
+        r = E[(n, c)]
+        rows.append(dict(condition=c, way=n, n=len(r["ids"]), **stats(r["e3d"]),
                          median_2d=float(np.mean(np.median(r["e2d"], axis=1))),
                          median_vert=float(np.mean(np.median(r["ez"], axis=1))), class_accuracy=np.nan))
     pd.DataFrame(rows).to_csv(out / "summary.csv", index=False)
@@ -222,10 +278,11 @@ if __name__ == "__main__":
     ap.add_argument("--head", default="gru")
     ap.add_argument("--steps", type=int, default=None, help="training steps (default: the config, 8000)")
     ap.add_argument("--net", choices=NETS, default=None, help="only this network, in this process (started by main)")
+    ap.add_argument("--root", default=None, help="folder of the output instead of results/power (e.g. the preliminary one)")
     a = ap.parse_args()
     if a.net:
         dev = "cuda" if torch.cuda.is_available() else "cpu"
-        cfg, out = setup(a.scenario, a.pipeline, a.head, a.steps)
+        cfg, out = setup(a.scenario, a.pipeline, a.head, a.steps, a.root)
         run_net(out, a.scenario, cfg, a.net, dev)
     else:
-        main(a.scenario, a.pipeline, a.head, a.steps)
+        main(a.scenario, a.pipeline, a.head, a.steps, root=a.root)

@@ -24,3 +24,4 @@ plotly==7.2.0
 pytest
 ipykernel==7.3.0
 nbformat==5.10.4
+nbconvert==7.18.0
