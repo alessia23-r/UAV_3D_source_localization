@@ -51,6 +51,7 @@ def test_profile(tmp_path, pipeline, D):
         parts = s[k]["parts_ms"]
         assert s[k]["step_ms"] > 0 and "head" in "".join(parts) and (tmp_path / "profile" / f"{k}.txt").exists()
         assert all(v > 0 for v in parts.values()) and sum(parts.values()) < s[k]["step_ms"]      # forward only, inside the step
+        assert not s[k]["gpu_busy"] <= 1 or s[k]["gpu_busy_ms"] <= s[k]["step_ms"]            # NaN on the CPU
     assert len(list((tmp_path / "profile" / "tb").glob("*.pt.trace.json"))) == 2
 
 
@@ -69,3 +70,17 @@ def test_one_size_stop_and_go_on(tmp_path, monkeypatch):
     m1 = S.one_size(cfg, data, tmp_path / "b", "cpu")
     assert "resumed at step 17" in (tmp_path / "b" / "log.txt").read_text() and not (tmp_path / "b" / "resume.pt").exists()
     assert m0["median"] == m1["median"]
+
+
+def test_gpu_busy_is_a_union():
+    """Overlapping kernels and work after the last step count once, inside the window of the recorded steps."""
+    from types import SimpleNamespace as N
+    from torch.autograd import DeviceType
+    from src.charting.common.complexity import _summary
+    ev = lambda name, dev, a, b: N(name=name, device_type=dev, time_range=N(start=a, end=b))   # noqa: E731
+    cpu, gpu = DeviceType.CPU, DeviceType.CUDA
+    prof = N(events=lambda: [ev("ProfilerStep#4", cpu, 0, 1000), ev("ProfilerStep#5", cpu, 1000, 2000),
+                             ev("ProfilerStep#4", gpu, 0, 2000), ev("part:rows", gpu, 0, 2000),
+                             ev("k1", gpu, 100, 600), ev("k2", gpu, 400, 900), ev("copy", gpu, 1500, 2600)])
+    s = _summary(prof, 2, {})
+    assert s["step_ms"] == 1.0 and s["gpu_busy_ms"] == (800 + 500) / 1000 / 2 and s["gpu_busy"] == 1300 / 2000

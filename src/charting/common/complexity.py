@@ -131,16 +131,26 @@ class Parts:
 
 
 def _summary(prof, active, parts):
-    """ms per step: wall time of a step (CPU side, the step waits for the GPU at its end), time of the GPU kernels, and
-    forward time of every part. Read from the events themselves: the trace also holds a GPU copy of every annotation."""
+    """ms per step: wall time of a step (CPU side), time in which at least one GPU kernel or copy runs inside the recorded
+    steps (union of their intervals, so overlaps and work left over after the last step are not counted twice), its share
+    of the wall time, and the forward time of every part. Read from the events themselves: the trace also holds a GPU copy
+    of every annotation, left out."""
     from torch.autograd import DeviceType
     ev = prof.events()
-    step_ms = sum(e.time_range.elapsed_us() for e in ev
-                  if e.device_type == DeviceType.CPU and e.name.startswith("ProfilerStep")) / 1000 / max(active, 1)
-    gpu_ms = sum(e.time_range.elapsed_us() for e in ev if e.device_type != DeviceType.CPU
-                 and not e.name.startswith(("ProfilerStep", "part:"))) / 1000 / max(active, 1)
-    return dict(step_ms=step_ms, gpu_busy_ms=gpu_ms, gpu_busy=gpu_ms / step_ms if step_ms > 0 and gpu_ms > 0 else float("nan"),
-                parts_ms=parts)
+    steps = [e.time_range for e in ev if e.device_type == DeviceType.CPU and e.name.startswith("ProfilerStep")]
+    if not steps:
+        return dict(step_ms=float("nan"), gpu_busy_ms=float("nan"), gpu_busy=float("nan"), parts_ms=parts)
+    t0, t1 = min(r.start for r in steps), max(r.end for r in steps)
+    gpu = sorted((max(e.time_range.start, t0), min(e.time_range.end, t1)) for e in ev if e.device_type != DeviceType.CPU
+                 and not e.name.startswith(("ProfilerStep", "part:")) and e.time_range.end > t0 and e.time_range.start < t1)
+    busy, end = 0, t0
+    for a, b in gpu:                                                  # union of the intervals
+        if b > end:
+            busy += b - max(a, end)
+            end = b
+    wall = t1 - t0
+    return dict(step_ms=wall / 1000 / max(active, 1), gpu_busy_ms=busy / 1000 / max(active, 1),
+                gpu_busy=busy / wall if wall > 0 and gpu else float("nan"), parts_ms=parts)
 
 
 def _table(prof, device):
