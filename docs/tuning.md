@@ -20,11 +20,11 @@ at 20 m.
 
 The same command after a stop keeps the finished trials. Output in `results/optuna/<scenario>/<pipeline>_<head>/`:
 the Optuna database, `trials.csv`, one folder per trial, a log per worker with the memory after every trial.
-Notebook `05_tuning`.
+Notebook `04_tuning`.
 
 ## 2. Validation
 
-`slurm/validation.sh`, notebook `06_validation`. For the best trial of every study:
+`slurm/validation.sh`, notebook `05_validation`. For the best trial of every study:
 
 - the calibration network is chosen again with a cross validation on the known sources only (`calib_tuning.py`,
   grid in `experiments/calibration.json`);
@@ -49,7 +49,7 @@ On the chosen architecture the supervised reference gets its own tuning and cros
 `slurm/final.sh <scene>`: the only step that uses the test sources. The chosen model is trained again from zero on train
 and validation (80% of the sources) with its hyperparameters, on every flight of the scene, at 20 m and at 100 m, and
 measured on the test sources. No flight other than `lawn20x20` at 20 m gets its own tuning, so the other results are a
-lower bound. Notebooks `04_chart_maps` and `08_results`.
+lower bound. Notebooks `09_chart_maps` and `08_results`.
 
 ## The `experiments` folder
 

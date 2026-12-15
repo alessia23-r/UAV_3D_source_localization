@@ -119,10 +119,7 @@ def main():
         ap.error("--scene or --run")
     c, jobs = plan(a.scene, a.all_models, a.supervised)
     out = VAL if a.val else OUT
-    if a.all_models:
-        missing = sorted({short(r) for r, _, _ in jobs if not (r / "calibration.json").exists()})
-        if missing:
-            raise SystemExit("no calibration network chosen yet (validation.sh) for " + ", ".join(map(str, missing)))
+    missing = sorted({short(r) for r, _, _ in jobs if not (r / "calibration.json").exists()}) if a.all_models else []
     print(f"{a.scene}: " + (f"{c['model']}, hyperparameters of {c['scenes'][a.scene]['run']}" if c else "every model")
           + f", errors on the {'val' if a.val else 'test'} sources -> {short(out)}")
     name = lambda r, sc, w: folder(r, sc, w).name                     # noqa: E731
@@ -130,8 +127,10 @@ def main():
     if a.list:
         for r, sc, w in jobs:
             print(f"  {sc:20s} {w:10s} {name(r, sc, w):20s} {'to do' if (r, sc, w) in todo else 'done'}")
-        print(f"{len(todo)} of {len(jobs)} to do")
+        print(f"{len(todo)} of {len(jobs)} to do" + (f"; no calibration network yet (validation.sh) for {len(missing)} models" if missing else ""))
         return
+    if missing:
+        raise SystemExit("no calibration network chosen yet (validation.sh) for " + ", ".join(map(str, missing)))
     print(f"{len(todo)} of {len(jobs)} networks to train, GPU {visible_gpus() or 'none'}", flush=True)
     for j in todo:
         folder(*j, out).mkdir(parents=True, exist_ok=True)

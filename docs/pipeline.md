@@ -68,8 +68,8 @@ is already done.
 ## Notebooks
 
 Each notebook is written by its generator in `notebooks/make/` (`python notebooks/make/make_03_music.py`): edit the
-generator, never the notebook. In order: `00_scenes`, `01_threshold`, `02_received`, `03_music`, `04_chart_maps`,
-`05_tuning`, `06_validation`, `07_complexity`, `08_results`, `09_knn` (kNN fingerprinting, the classical reference
-without a network: `src/charting/common/knn.py`, `slurm/knn.sh <scene>` then `--test`), `10_power` (for now only the
+generator, never the notebook. In order: `00_scenes`, `01_threshold`, `02_received`, `03_music`, `04_tuning`, `05_validation`, `06_trajectories` (every model on every flight and on the ablation of the number of
+waypoints, val sources, before the choice), `07_complexity`, `08_results`, `09_chart_maps`, `10_knn` (kNN fingerprinting, the classical reference
+without a network: `src/charting/common/knn.py`, `slurm/knn.sh <scene>` then `--test`), `11_power` (for now only the
 title: the definitive study of the transmit power; the trial is `preliminary/preliminary_power`). The figures and
 tables go to `results/report/` or `results/scenes/`.

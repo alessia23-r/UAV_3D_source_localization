@@ -16,7 +16,7 @@ CELLS = [
     ("md", r"""
 # 08 Results
 Final results on the test sources, which were never used before (`src/charting/common/final.py`). The architecture is the same in every scene, chosen with the cross
-validation (`06_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine of that scene.
+validation (`05_validation`), then trained again on the train and val sources with the hyperparameters found on the serpentine of that scene.
 
 1. **The models on the serpentine** of the tuning, against MUSIC4 and the supervised reference (the same architecture taught with all the true positions).
 2. **The chosen model on every trajectory**, against MUSIC4 and the supervised reference: both networks are trained again for each flight, with the same hyperparameters.

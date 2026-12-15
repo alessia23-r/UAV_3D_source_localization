@@ -1,5 +1,5 @@
 """
-Builds notebooks/09_knn.ipynb (run from the repo root: python notebooks/make/make_09_knn.py).
+Builds notebooks/10_knn.ipynb (run from the repo root: python notebooks/make/make_09_knn.py).
 Edit the cells here, not in the notebook: the notebook is rewritten every time. One figure per cell.
 """
 import json
@@ -14,7 +14,7 @@ def when(cond, missing, code):
 
 CELLS = [
     ("md", r"""
-# 09 kNN fingerprinting
+# 10 kNN fingerprinting
 The classical reference without a network (`src/charting/common/knn.py`). Every source has a **fingerprint**: the
 input of a charting pipeline (`csi`: the whole CSI of every waypoint; `feat`: covariance and ADP), standardised with
 the train statistics, zero on the waypoints that do not receive it, all the waypoints in one vector. A source is
@@ -221,5 +221,5 @@ nb = {"cells": [dict(cell_type="markdown" if k == "md" else "code", metadata={},
                      **({} if k == "md" else dict(outputs=[], execution_count=None))) for k, t in CELLS],
       "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-Path(__file__).resolve().parents[1].joinpath("09_knn.ipynb").write_text(json.dumps(nb, indent=1))
-print(f"09_knn written, {len(CELLS)} cells")
+Path(__file__).resolve().parents[1].joinpath("10_knn.ipynb").write_text(json.dumps(nb, indent=1))
+print(f"10_knn written, {len(CELLS)} cells")
