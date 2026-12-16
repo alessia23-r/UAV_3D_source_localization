@@ -15,6 +15,8 @@ starting when the previous ends:
     bash slurm/chain.sh 3 slurm/validation.sh plain_lawn feat gru  one model
 
 The job ids go to `results/logs/chain_<date>.txt`. A link that finds its work done ends at once.
+Every job stops all its processes 15 minutes before its time limit (`slurm/env.sh`): left to Slurm at the limit,
+processes still busy on the GPU could not be killed and the node was taken out of service ("Kill task failed").
 With `CHAIN_AFTER=<job id>` the first link waits for that job too: the validation of a study can wait in the queue
 after the last link of its tuning, and it starts only if the study is complete (`tuning.py --done`):
 
