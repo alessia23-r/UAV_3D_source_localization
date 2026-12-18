@@ -94,6 +94,14 @@ def folder(run, scenario, waypoints, out=OUT):
     return out / scenario / waypoints / f"{'supervised_' if supervised.is_supervised(cfg) else ''}{cfg['pipeline']}_{cfg['model']['head']}"
 
 
+def part(jobs, k, n):
+    """Part k of n of the networks of a scene, fixed by their place in the whole list (not by what is still to do), so
+    that n jobs can run side by side without ever taking the same network, whatever each one has finished."""
+    if not 0 <= k < n:
+        raise ValueError(f"part {k} of {n}")
+    return jobs[k::n]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", choices=("plain", "rural", "urbandlr"))
@@ -105,6 +113,8 @@ def main():
     ap.add_argument("--scenario")
     ap.add_argument("--waypoints")
     ap.add_argument("--test", action="store_true", help="with --run: 100 steps, errors on the val sources")
+    ap.add_argument("--part", type=int, default=0, help="with --parts: which part of the networks this job trains")
+    ap.add_argument("--parts", type=int, default=1, help="split the networks of the scene among this many jobs")
     a = ap.parse_args()
     if a.run:
         if not (a.scenario and a.waypoints):
@@ -118,6 +128,7 @@ def main():
     if not a.scene:
         ap.error("--scene or --run")
     c, jobs = plan(a.scene, a.all_models, a.supervised)
+    jobs = part(jobs, a.part, a.parts)
     out = VAL if a.val else OUT
     missing = sorted({short(r) for r, _, _ in jobs if not (r / "calibration.json").exists()}) if a.all_models else []
     print(f"{a.scene}: " + (f"{c['model']}, hyperparameters of {c['scenes'][a.scene]['run']}" if c else "every model")
@@ -131,7 +142,8 @@ def main():
         return
     if missing:
         raise SystemExit("no calibration network chosen yet (validation.sh) for " + ", ".join(map(str, missing)))
-    print(f"{len(todo)} of {len(jobs)} networks to train, GPU {visible_gpus() or 'none'}", flush=True)
+    print(f"{len(todo)} of {len(jobs)} networks to train" + (f" (part {a.part} of {a.parts})" if a.parts > 1 else "")
+          + f", GPU {visible_gpus() or 'none'}", flush=True)
     for j in todo:
         folder(*j, out).mkdir(parents=True, exist_ok=True)
     v = ["--val"] if a.val else []

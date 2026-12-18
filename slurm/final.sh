@@ -15,6 +15,9 @@
 # --all-models waits for the calibration network of every model (validation.sh).
 # The same command again goes on after a stop (a network resumes from its last save), so with 1 day per job use a chain:
 #     bash slurm/chain.sh 3 slurm/final.sh rural --all-models --val
+# Several nodes at once on one scene: --part k --parts n in n chains, each with its own networks (never the same one):
+#     for k in 0 1 2 3; do bash slurm/chain.sh 6 slurm/final.sh urbandlr --all-models --val --part $k --parts 4; done
+# Never a chain without --part next to chains with it on the same scene and sources: they would train the same networks.
 set -euo pipefail
 source slurm/env.sh
 python -m src.charting.common.final --scene "${1:?scene}" "${@:2}"

@@ -131,3 +131,17 @@ def test_config(tmp_path):
     assert t["eval_set"] == "val" and t["train"]["steps"] == 100
     v = F.final_config(d, "rural_circle", "all", val=True)
     assert v["eval_set"] == "val" and v["train"]["steps"] == 9
+
+
+def test_parts():
+    """The parts split the networks with no overlap and no gap, and a network stays in its part whatever is done."""
+    jobs = list(range(23))
+    parts = [F.part(jobs, k, 4) for k in range(4)]
+    assert sorted(sum(parts, [])) == jobs and all(set(a).isdisjoint(b) for i, a in enumerate(parts) for b in parts[i + 1:])
+    assert F.part(jobs, 0, 1) == jobs and F.part(jobs, 2, 4) == F.part(jobs, 2, 4)
+    for bad in ((4, 4), (-1, 4)):
+        try:
+            F.part(jobs, *bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
