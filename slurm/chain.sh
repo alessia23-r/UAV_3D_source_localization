@@ -18,6 +18,8 @@ SCRIPT=${1:?slurm script}; shift
 [ -d src ] && [ -f "$SCRIPT" ] || { echo "launch from the root of the repo, with an existing script"; exit 1; }
 mkdir -p results/logs
 LIST=${CHAIN_LIST:-results/logs/chain_$(date +%Y%m%d_%H%M%S).txt}
+case $LIST in /*) ;; *) LIST=$PWD/$LIST ;; esac
+export CHAIN_FILE=$LIST                                               # the jobs see it (tuning.sh cancels its own links)
 
 chain() {
   local prev="${CHAIN_AFTER:-}" id i

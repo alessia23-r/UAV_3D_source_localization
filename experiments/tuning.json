@@ -2,16 +2,17 @@
   "_what": "Hyperparameter tuning (src/charting/common/tuning.py): one study per scenario, pipeline and head, with the same space and number of trials",
   "_space": "key of the config -> list of values, {\"range\": [low, high]} or {\"log\": [low, high]} (logarithmic scale); model.dims is explained in src/charting/common/blocks.py. Everything else stays as in configs/<pipeline>.json (triplets and loss too)",
   "waypoints": {"plain_lawn": "lawn20x20", "rural_lawn": "lawn20x20", "urbandlr_lawn": "lawn20x20"},
+  "_history": "18 December 2026: space widened after the first tuning (results in old/tuning_16k/), whose best trials sat at the border: steps 21 of 24 at 16000, batch 14 at 512, warmup 14 at 0.1, weight decay 4 at 0.1, head widths at their largest. The old values are all kept except steps 4000 and batch 128, never chosen.",
   "trials": 50,
   "sobol": 10,
   "checks": [0.5, 0.75],
   "base": {"model": {"row": "array", "size": "M"}},
   "space": {
-    "train.steps":     [4000, 8000, 16000],
-    "train.batch":     [128, 256, 512],
+    "train.steps":     [8000, 16000, 32000],
+    "train.batch":     [256, 512, 1024],
     "train.lr":        {"log": [1e-4, 3e-3]},
-    "train.warmup":    [0.0, 0.05, 0.1],
-    "train.wd":        {"log": [1e-4, 1e-1]},
+    "train.warmup":    [0.0, 0.05, 0.1, 0.2],
+    "train.wd":        {"log": [1e-4, 3e-1]},
     "model.dims.drop": {"range": [0.0, 0.3]},
     "model.dims.act":  ["relu", "gelu"],
     "model.dims.nf":   [16, 32, 64],
@@ -19,9 +20,9 @@
     "model.dims.kt":   [3, 5, 7]
   },
   "heads": {
-    "mlp":  {"model.dims.hh": [256, 512, 1024], "model.dims.nl": [2, 3, 4]},
-    "gru":  {"model.dims.hg": [64, 128, 256], "model.dims.gl": [1, 2]},
-    "lstm": {"model.dims.hg": [64, 128, 256], "model.dims.gl": [1, 2]},
-    "tf":   {"model.dims.dm": [128, 256, 384], "model.dims.tl": [2, 4, 6], "model.dims.pool": ["cls", "mean"]}
+    "mlp":  {"model.dims.hh": [256, 512, 1024, 2048], "model.dims.nl": [2, 3, 4]},
+    "gru":  {"model.dims.hg": [64, 128, 256, 512], "model.dims.gl": [1, 2]},
+    "lstm": {"model.dims.hg": [64, 128, 256, 512], "model.dims.gl": [1, 2]},
+    "tf":   {"model.dims.dm": [128, 256, 384, 512], "model.dims.tl": [2, 4, 6], "model.dims.pool": ["cls", "mean"]}
   }
 }

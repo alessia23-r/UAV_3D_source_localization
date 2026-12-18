@@ -1,0 +1,26 @@
+{
+  "_what": "Memory check of the widened space (experiments/tuning.json, 18 December 2026): one trial per study with the largest values of every hyperparameter that sets the memory, 100 steps. Use with --rules experiments/tuning_memory.json --out results/optuna_memory; a trial that does not fit is stopped with the attribute oom.",
+  "waypoints": {"plain_lawn": "lawn20x20", "rural_lawn": "lawn20x20", "urbandlr_lawn": "lawn20x20"},
+  "trials": 1,
+  "sobol": 1,
+  "checks": [0.5, 0.75],
+  "base": {"model": {"row": "array", "size": "M"}},
+  "space": {
+    "train.steps":     [100],
+    "train.batch":     [1024],
+    "train.lr":        [0.0005],
+    "train.warmup":    [0.05],
+    "train.wd":        [0.01],
+    "model.dims.drop": [0.1],
+    "model.dims.act":  ["gelu"],
+    "model.dims.nf":   [64],
+    "model.dims.ro":   [128],
+    "model.dims.kt":   [7]
+  },
+  "heads": {
+    "mlp":  {"model.dims.hh": [2048], "model.dims.nl": [4]},
+    "gru":  {"model.dims.hg": [512], "model.dims.gl": [2]},
+    "lstm": {"model.dims.hg": [512], "model.dims.gl": [2]},
+    "tf":   {"model.dims.dm": [512], "model.dims.tl": [6], "model.dims.pool": ["cls"]}
+  }
+}

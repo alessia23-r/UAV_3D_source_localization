@@ -30,4 +30,22 @@ else
   read -r PIPE HEAD <<< "${ALL[${SLURM_ARRAY_TASK_ID:?use --array=0-7 or give pipeline and head}]}"
 fi
 echo "$SC $PIPE $HEAD"
-python -m src.charting.common.tuning --scenario "$SC" --pipeline "$PIPE" --head "$HEAD"
+
+# A complete study ends its job and cancels the links of its chain still waiting (CHAIN_FILE, from slurm/chain.sh), so
+# the validation queued after the last link starts at once. Checked every WATCH_EVERY seconds too: on 18 December a
+# job stayed alive for hours after the last trial of its study.
+PY=${TUNING_PYTHON:-python}                                           # a fake one in tests/test_tuning_sh.py
+complete() { $PY -m src.charting.common.tuning --scenario "$SC" --pipeline "$PIPE" --head "$HEAD" --done >/dev/null 2>&1; }
+cancel_rest() {
+  [ -n "${CHAIN_FILE:-}" ] && [ -f "$CHAIN_FILE" ] || return 0
+  grep " slurm/tuning.sh $SC $PIPE $HEAD link " "$CHAIN_FILE" | cut -d' ' -f1 | while read -r id; do
+    [ "$id" = "${SLURM_JOB_ID:-}" ] || scancel --state=PENDING "$id" 2>/dev/null || true
+  done
+}
+if complete; then echo "study complete"; cancel_rest; exit 0; fi
+( trap '' TERM
+  while sleep "${WATCH_EVERY:-600}"; do
+    if complete; then echo "$(date '+%F %T')  study complete: links still waiting cancelled, this job ends"; cancel_rest; kill -TERM 0; fi
+  done ) &
+$PY -m src.charting.common.tuning --scenario "$SC" --pipeline "$PIPE" --head "$HEAD"
+if complete; then echo "study complete"; cancel_rest; fi

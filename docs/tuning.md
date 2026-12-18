@@ -33,9 +33,11 @@ at 20 m.
 - Objective: median 3D error on the validation sources, mean over the 3 draws of the known sources.
 - Pruning: a trial is checked at 50% and 75% of its steps (one draw) and stopped if it is worse than the median of the
   others; never during the first 10 trials.
-- Space: steps 4000, 8000 or 16000; batch 128, 256 or 512; learning rate 1e-4 to 3e-3 (log); warmup 0, 5 or 10%; weight
-  decay 1e-4 to 1e-1 (log); dropout in the head 0 to 0.3; ReLU or GELU; encoder filters 16, 32 or 64, summary 32, 64 or
-  128, kernel along the delay 3, 5 or 7; plus 2 or 3 parameters of the head. Triplets and loss stay fixed.
+- Space: steps 8000, 16000 or 32000; batch 256, 512 or 1024; learning rate 1e-4 to 3e-3 (log); warmup 0, 5, 10 or 20%;
+  weight decay 1e-4 to 3e-1 (log); dropout in the head 0 to 0.3; ReLU or GELU; encoder filters 16, 32 or 64, summary
+  32, 64 or 128, kernel along the delay 3, 5 or 7; plus 2 or 3 parameters of the head (widths up to 2048 neurons, 512 of
+  memory, 512 of Transformer width). Triplets and loss stay fixed. Widened on 18 December 2026: in the first tuning
+  (steps up to 16000, batch up to 512; results in `old/tuning_16k/`) most best trials sat at the border of the space.
 - On CARA a study takes one node: 4 workers, one per GPU, ask Optuna for the next trial when they finish one.
 - Every trial records its complexity too: parameters, operations per source, time per step, peak memory, inference time.
 
