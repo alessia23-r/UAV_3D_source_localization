@@ -40,6 +40,27 @@ inside tmux. Notebooks run on an interactive node, one at a time (the interactiv
 the spark ([music.md](music.md)). CARA is closed from 23 December at 16:00 to 4 January at 10:00; jobs sent before keep
 running, so everything that must run over the holidays goes in the queue before.
 
+## Nodes whose GPUs do not work
+
+From 20 December 2026, after the new image of the nodes (Image v36), some nodes of `intel-h100` accepted jobs while
+CUDA did not start on them ("CUDA unknown error"): gpu15, 16 and 20 on 20 December, gpu23, 24, 28, 29 (just back in
+service), 35 and 40 on 22 December. A job there did nothing for a whole day, and the next link of its chain often
+started on the same node, just freed. The same nodes worked again some hours later, also with all 4 GPUs.
+
+So every job with GPUs starts with a check (`slurm/env.sh`, functions in `slurm/nodes.sh`): a tiny operation on each GPU,
+3 tries 2 minutes apart. If it fails, the node is added to the excluded nodes (`ExcNodeList`) of every waiting job of
+mine, a test of the node is queued for 2 hours later (`slurm/nodecheck.sh`, the whole node) and the job ends: the next
+link goes on elsewhere, about 5 minutes lost instead of a day. During the job the check runs every 10 minutes (after the
+first 30); two failures in a row stop the job the same way, the trainings go on from their last save. The test puts the
+node back for every waiting job when its 4 GPUs work, otherwise it comes again 2 hours later. A full GPU ("out of
+memory") counts as working. History in `results/logs/bad_nodes.txt`. By hand:
+
+    bash slurm/nodes.sh list                       excluded nodes of the waiting jobs, tests in the queue
+    bash slurm/nodes.sh exclude gpu35              bash slurm/nodes.sh include gpu35
+    bash slurm/nodes.sh retest gpu35 0             a test of gpu35 as soon as it is free
+
+`GPU_CHECK=0` turns the check off for one job.
+
 ## Memory: what we learned
 
 Ray tracing. The memory of a Sionna process grows with every pair it traces, about 0.23 MB per pair; the code itself
