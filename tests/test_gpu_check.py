@@ -107,6 +107,14 @@ def test_broken_node_is_excluded_and_the_job_ends(tmp_path):
     assert "-w gpu99" in (fake / "sbatch.log").read_text() and "slurm/nodecheck.sh gpu99" in (fake / "sbatch.log").read_text()
 
 
+def test_only_the_jobs_that_can_start_now(tmp_path):
+    pending = ("10|gpu13||Priority|\n11|gpu13||Dependency|afterany:7(unfulfilled)\n"
+               "12|gpu13||Dependency|afterany:70(unfulfilled)\n13|gpu13||Dependency|afterany:5(unfulfilled)\n")
+    fake, env = setup(tmp_path, pending, probe_ok=(False,))
+    code, _, _ = run(env, "echo never", tmp_path)
+    assert code == 3 and updates(fake) == ["10 gpu13,gpu99", "11 gpu13,gpu99"]    # not 12, 13: waiting for others
+
+
 def test_one_job_per_call_when_lists_are_refused(tmp_path):
     fake, env = setup(tmp_path, "10||\n11||\n", probe_ok=(False,))
     (fake / "no_lists").write_text("")

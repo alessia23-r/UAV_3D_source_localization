@@ -48,8 +48,10 @@ service), 35 and 40 on 22 December. A job there did nothing for a whole day, and
 started on the same node, just freed. The same nodes worked again some hours later, also with all 4 GPUs.
 
 So every job with GPUs starts with a check (`slurm/env.sh`, functions in `slurm/nodes.sh`): a tiny operation on each GPU,
-3 tries 2 minutes apart. If it fails, the node is added to the excluded nodes (`ExcNodeList`) of every waiting job of
-mine, a test of the node is queued for 2 hours later (`slurm/nodecheck.sh`, the whole node) and the job ends: the next
+3 tries 2 minutes apart. If it fails, the node is added to the excluded nodes (`ExcNodeList`) of my waiting jobs that
+can start now (not those still waiting for another job, except the next link of this one: when they start, their own
+check excludes the node again if needed; `scontrol update` takes one job per call on CARA, so a thousand jobs took about
+an hour), a test of the node is queued for 2 hours later (`slurm/nodecheck.sh`, the whole node) and the job ends: the next
 link goes on elsewhere, about 5 minutes lost instead of a day. During the job the check runs every 10 minutes (after the
 first 30); two failures in a row stop the job the same way, the trainings go on from their last save. The test puts the
 node back for every waiting job when its 4 GPUs work, otherwise it comes again 2 hours later. A full GPU ("out of

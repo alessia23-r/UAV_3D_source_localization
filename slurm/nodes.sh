@@ -31,9 +31,15 @@ for i in range(torch.cuda.device_count()):
 " "$want"
 }
 
-# Pending jobs of mine as "id|excluded nodes", without those that ask for given nodes (%n: -w).
+# Pending jobs of mine as "id|excluded nodes", without those that ask for given nodes (%n: -w). With "ready", only those
+# that can start now: not waiting for another job, or waiting for this one (the next link of its chain). The others
+# start later, and if the node is still broken then, their own check excludes it again: so an exclusion changes about
+# ten jobs and takes seconds (scontrol update takes one job per call on CARA; a thousand calls took an hour).
 nodes_pending() {
-  squeue -u "$USER" -h -t PD -o "%i|%x|%n" | awk -F'|' '$3 == "" || $3 == "(null)" {print $1 "|" $2}'
+  squeue -u "$USER" -h -t PD -o "%i|%x|%n|%r|%E" | awk -F'|' -v mode="${1:-all}" -v job="${SLURM_JOB_ID:-none}" '
+    $3 != "" && $3 != "(null)" { next }
+    mode == "ready" && $4 == "Dependency" && $5 !~ (":" job "([^0-9]|$)") { next }
+    { print $1 "|" $2 }'
 }
 
 # The same ExcNodeList for a list of jobs, 50 per call (one call per job if the list form is refused).
@@ -56,7 +62,7 @@ nodes_change() {
     [ -n "$id" ] || continue
     case $cur in ""|"(null)") cur=none ;; esac
     groups[$cur]+="$id "
-  done < <(nodes_pending)
+  done < <(nodes_pending "$( [ "$sign" = + ] && echo ready || echo all)")
   for cur in "${!groups[@]}"; do
     old=$(nodes_hosts "$cur" | sort -u | paste -sd,)
     if [ "$sign" = + ]; then
