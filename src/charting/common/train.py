@@ -206,15 +206,20 @@ class Resume:
 
     def save(self, step, net, opt, sched, gens, info, train_s):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
+        tmp = self.path.with_suffix(f".{os.uname().nodename}_{os.getpid()}.tmp")   # two processes never write one file
         torch.save(dict(step=step, net=net.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
                         rng=torch.get_rng_state(), rng_cuda=torch.cuda.get_rng_state() if torch.cuda.is_available() else None,
                         gens=[g.get_state() for g in gens], info=info, train_s=train_s, state=self.state), tmp)
         os.replace(tmp, self.path)                                    # never half a file, even if the job ends here
 
     def load(self, net, opt, sched, gens, device):
-        ck = torch.load(self.path, map_location="cpu", weights_only=False)     # generator states must stay on the CPU;
-                                                                      # load_state_dict copies the rest to the device
+        """The saved state into net, opt, sched and gens; None if the file cannot be read (22 December 2026: a broken
+        file stopped a worker of the tuning at every start), which is then moved to <name>.bad and nothing is changed."""
+        try:
+            ck = torch.load(self.path, map_location="cpu", weights_only=False)  # generator states must stay on the CPU;
+        except Exception:                                             # load_state_dict copies the rest to the device
+            self.path.replace(self.path.with_suffix(".bad"))
+            return None
         net.load_state_dict(ck["net"])
         opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"])
@@ -269,8 +274,12 @@ def fit(cfg, X, mask, pos, split, log=print, device=None, keep=None, checks=(), 
         f"model {mc}, parameters {n_params(net) / 1e6:.2f} M, device {device}")
     info, start, done_s = {}, 0, 0.0
     if resume is not None and resume.path.exists():
-        start, info, done_s = resume.load(net, opt, sched, [trip.g], device)
-        log(f"  resumed at step {start} ({done_s:.0f} s of training already done)")
+        got = resume.load(net, opt, sched, [trip.g], device)
+        if got is None:
+            log(f"  saved state unreadable, moved to {resume.path.with_suffix('.bad').name}: the training starts from step 0")
+        else:
+            start, info, done_s = got
+            log(f"  resumed at step {start} ({done_s:.0f} s of training already done)")
     t0 = time.time() - done_s
     saved = time.time()
     for step in range(start, tc["steps"]):

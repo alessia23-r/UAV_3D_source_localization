@@ -45,3 +45,15 @@ def test_file_of_a_trial(tmp_path):
     b = TU.resume_point(tmp_path, {"model.dims.nf": 32, "train.lr": 1e-3}, print, print)
     c = TU.resume_point(tmp_path, {"model.dims.nf": 64, "train.lr": 1e-3}, print, print)
     assert a.path == b.path != c.path and a.path.parent == tmp_path / "resume"
+
+
+def test_unreadable_state_starts_again(tmp_path):
+    """A broken file of the saved state (22 December 2026: "failed finding central directory") does not stop the
+    training: it is moved aside and the training starts from step 0, with the same result as a new one."""
+    cfg, X, mask, pos, split = small("feat", 256 + 16 * 8, steps=40)
+    Z0, _, _ = T.fit(cfg, X, mask, pos, split, log=lambda *a: None, device="cpu")
+    (tmp_path / "r.pt").write_bytes(b"PK\x03\x04 not a whole file")
+    lines = []
+    Z1, _, _ = T.fit(cfg, X, mask, pos, split, log=lines.append, device="cpu", resume=T.Resume(tmp_path / "r.pt", every=1e9))
+    assert np.array_equal(Z0, Z1) and (tmp_path / "r.bad").exists() and not (tmp_path / "r.pt").exists()
+    assert any("unreadable" in l for l in lines)
